@@ -614,6 +614,30 @@ class TestMissingCRMOrderItems(UnitTestCase):
 			doc.save.assert_not_called()
 			self.assertEqual(self.doc["items"][0], before)
 
+	def test_receipt_transaction_error_uses_full_rollback_instead_of_lost_savepoint(self):
+		plan = self.plan()
+		payload = dict(custom_crm_order_no="CRM-001", completion_fingerprint=plan["completion_fingerprint"], items=self.source)
+		for error_type in (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+			with (self.subTest(error_type=error_type),
+				patch.object(api, "crm_sales_order_creation_lock", return_value=nullcontext()),
+				patch.object(api, "get_crm_missing_items_completion_receipt", return_value=None),
+				patch.object(api, "get_sales_order_names_by_crm_order_no", return_value=["SO-001"]),
+				patch.object(frappe, "get_doc", return_value=self.doc),
+				patch.object(frappe.db, "sql"), patch.object(frappe.db, "savepoint"),
+				patch.object(frappe.db, "rollback") as rollback, patch.object(frappe.db, "commit") as commit,
+				patch.object(api, "is_crm_integration_enabled", return_value=True),
+				patch.object(api, "validate_sales_order_update_status"),
+				patch.object(api, "plan_missing_crm_sales_order_items", return_value=plan),
+				patch.object(api, "_apply_missing_crm_sales_order_items", return_value=[]),
+				patch.object(api, "get_crm_commercial_order_fingerprint", return_value="after"),
+				patch.object(api, "create_crm_log", side_effect=error_type("receipt log deadlock")),
+				self.assertRaises(error_type)):
+				try:
+					api.complete_missing_crm_sales_order_items(payload)
+				finally:
+					rollback.assert_called_once_with()
+					commit.assert_not_called()
+
 	def test_committed_completion_receipt_replays_before_current_status_checks(self):
 		self.assertTrue(callable(getattr(api, "get_crm_missing_items_completion_receipt", None)))
 		payload = dict(custom_crm_order_no="CRM-001", mode="complete_missing_items",

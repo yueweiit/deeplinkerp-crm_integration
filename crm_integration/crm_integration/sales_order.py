@@ -1,13 +1,15 @@
 import hashlib
+import time
 
 import frappe
 import requests
 from requests.exceptions import RequestException
 from frappe import _
 from frappe.utils import cint, flt, now
+from frappe.utils.background_jobs import is_job_enqueued
 from frappe.utils.data import get_datetime
 
-from crm_integration.crm_integration.integration_log import create_crm_log, update_crm_log
+from crm_integration.crm_integration.integration_log import TRANSACTION_ERRORS, create_crm_log, update_crm_log
 from crm_integration.crm_integration.status_push_failure import status_failure_evidence, status_request_evidence
 from crm_integration.crm_integration.production_routing import (
 	DIRECT, MES, assert_order_route_schema, is_direct_fulfillment_order,
@@ -33,6 +35,7 @@ CLOSED = "Closed"
 CANCELLED = "Cancelled"
 
 CRM_STATUS_API_TIMEOUT = 15
+FINANCE_FAILURE_DB_ATTEMPTS = 3
 MES_SALES_ORDER_PUSH_EVENT = "sales_order.created"
 CRM_STATUS_CONFIRMED_DEPOSIT_PUSH_PRODUCTION = "CONFIRMED_DEPOSIT_PUSH_PRODUCTION"
 CRM_STATUS_IN_PRODUCTION = "IN_PRODUCTION"
@@ -304,21 +307,27 @@ def push_sales_order_status_to_crm(
 			url=request_url, payload=payload, response_payload=parse_crm_response(response),
 			response=response, error=exc, api_key=headers["X-API-Key"],
 		)
-		update_crm_log(
-			crm_log,
-			status="Failed",
-			response_payload=evidence["response_payload"],
-			error_message=evidence["error_message"],
-			http_status_code=evidence["http_status_code"],
-		)
-		frappe.log_error(
-			title=_("CRM 状态推送失败"),
-			message=evidence["error_message"],
-		)
 		failure = frappe.ValidationError()
 		failure.crm_status_failure = evidence
 
 	if failure is not None:
+		# Keep the sanitized HTTP evidence even if recording it loses the transaction.
+		# This is outside the requests handler, so credentials cannot leak via chaining.
+		try:
+			update_crm_log(
+				crm_log,
+				status="Failed",
+				response_payload=evidence["response_payload"],
+				error_message=evidence["error_message"],
+				http_status_code=evidence["http_status_code"],
+			)
+			frappe.log_error(
+				title=_("CRM 状态推送失败"),
+				message=evidence["error_message"],
+			)
+		except TRANSACTION_ERRORS as log_error:
+			log_error.crm_status_failure = evidence
+			raise
 		# Raise outside the requests handler so raw URL/credential exceptions are not chained.
 		frappe.throw(_("CRM 状态推送失败：{0}").format(failure.crm_status_failure["error_message"]), exc=failure)
 
@@ -984,6 +993,11 @@ def confirm_deposit_and_push_to_mes(sales_order_name):
 	if process_status != PENDING_DEPOSIT_CONFIRMATION:
 		frappe.throw(_("只有待确认定金的销售订单可以推送至MES。"))
 
+	# Recovery commits before optional logs finish. Do not create a new audit while
+	# RQ would still deduplicate it against the previous attempt's running job.
+	if is_job_enqueued(f"crm-confirm-deposit-{sales_order_name}"):
+		frappe.throw(_("定金确认任务正在后台处理，请勿重复提交。"))
+
 	review = review_order(sales_order)
 	if not review["can_release"]:
 		frappe.throw(review["reason"])
@@ -1046,37 +1060,84 @@ def confirm_deposit_and_push_to_mes_job(sales_order_name, audit_log=None):
 		failure = getattr(exc, "crm_status_failure", None)
 		error_message = failure["error_message"] if failure else frappe.get_traceback()
 		frappe.db.rollback()
-		restore_deposit_confirmation_after_failure(sales_order_name)
-		if audit_log:
-			from crm_integration.crm_integration.finance_release import update_finance_audit
-			update_finance_audit(audit_log, sales_order_name, "Failed", PENDING_DEPOSIT_CONFIRMATION)
-		if failure:
-			# The inner HTTP log was rolled back together with the business transaction.
-			create_crm_log(**failure)
-		create_crm_log(
-			direction="Outbound",
-			event="Confirm Deposit External Sync",
-			status="Failed",
-			reference_doctype="Sales Order",
-			reference_name=sales_order_name,
-			source="ERPNext",
-			request_payload={"sales_order": sales_order_name, **(
-				{"crm_status_request": failure["request_payload"]} if failure else {}
-			)},
-			response_payload=failure["response_payload"] if failure else None,
-			request_url=failure["request_url"] if failure else None,
-			http_status_code=failure["http_status_code"] if failure else 0,
-			trace_id=failure["trace_id"] if failure else None,
-			external_status=failure["external_status"] if failure else None,
-			error_message=error_message,
-		)
-		frappe.db.commit()
+		persist_deposit_confirmation_failure(sales_order_name, audit_log, sales_order.get("custom_crm_order_no"))
+		persist_deposit_failure_logs(sales_order_name, failure, error_message)
 		raise
+
+
+def persist_deposit_confirmation_failure(sales_order_name, audit_log, crm_order_no):
+	"""Commit the failed attempt atomically, retrying only local DB work, never HTTP."""
+	from crm_integration.crm_integration.finance_release import AUDIT_EVENT, update_finance_audit
+
+	with crm_sales_order_creation_lock(crm_order_no):
+		for attempt in range(FINANCE_FAILURE_DB_ATTEMPTS):
+			try:
+				doc = frappe.get_doc("Sales Order", sales_order_name, for_update=True)
+				latest = frappe.db.get_value("CRM Integration Log", {
+					"event": AUDIT_EVENT, "reference_doctype": "Sales Order", "reference_name": sales_order_name,
+				}, ["name", "status"], as_dict=True, order_by="creation desc, name desc", for_update=True)
+				owns_attempt = (latest and latest.name == audit_log and latest.status == "Pending") if audit_log else not latest
+				if (doc.docstatus != 1 or doc.get("custom_crm_order_no") != crm_order_no
+					or doc.get("custom_process_status") != DEPOSIT_CONFIRMATION_PROCESSING or not owns_attempt):
+					# A cancelled/completed order or a newer attempt must never be reset by an old job.
+					frappe.db.rollback()
+					return False
+				restore_deposit_confirmation_after_failure(sales_order_name)
+				if audit_log:
+					update_finance_audit(audit_log, sales_order_name, "Failed", PENDING_DEPOSIT_CONFIRMATION)
+			except TRANSACTION_ERRORS:
+				frappe.db.rollback()
+				if attempt + 1 == FINANCE_FAILURE_DB_ATTEMPTS:
+					raise
+				time.sleep(0.05 * (attempt + 1))
+				continue
+			except Exception:
+				frappe.db.rollback()
+				raise
+			# A lost commit response is ambiguous. Do not blindly replay the transaction.
+			frappe.db.commit()
+			return True
+
+
+def persist_deposit_failure_logs(sales_order_name, failure, error_message):
+	"""Optional diagnostic writes cannot undo the already committed order/audit recovery."""
+	logs = [failure] if failure else []
+	logs.append(dict(
+		direction="Outbound",
+		event="Confirm Deposit External Sync",
+		status="Failed",
+		reference_doctype="Sales Order",
+		reference_name=sales_order_name,
+		source="ERPNext",
+		request_payload={"sales_order": sales_order_name, **(
+			{"crm_status_request": failure["request_payload"]} if failure else {}
+		)},
+		response_payload=failure["response_payload"] if failure else None,
+		request_url=failure["request_url"] if failure else None,
+		http_status_code=failure["http_status_code"] if failure else 0,
+		trace_id=failure["trace_id"] if failure else None,
+		external_status=failure["external_status"] if failure else None,
+		error_message=error_message,
+	))
+	for attempt in range(FINANCE_FAILURE_DB_ATTEMPTS):
+		try:
+			for values in logs:
+				create_crm_log(**values)
+		except TRANSACTION_ERRORS as exc:
+			frappe.db.rollback()
+			if attempt + 1 == FINANCE_FAILURE_DB_ATTEMPTS:
+				frappe.logger().error("CRM failure logs could not be persisted for %s: %s",
+					sales_order_name, type(exc).__name__)
+				return False
+			time.sleep(0.05 * (attempt + 1))
+			continue
+		frappe.db.commit()
+		return True
 
 
 def restore_deposit_confirmation_after_failure(sales_order_name):
 	"""Allow an operator to retry after the queued external sync fails."""
-	sales_order = frappe.get_doc("Sales Order", sales_order_name)
+	sales_order = frappe.get_doc("Sales Order", sales_order_name, for_update=True)
 	if sales_order.get("custom_process_status") != DEPOSIT_CONFIRMATION_PROCESSING:
 		return
 

@@ -182,6 +182,7 @@ class TestMESSalesOrderPayload(UnitTestCase):
 class TestSalesOrderPermissions(UnitTestCase):
 	def setUp(self):
 		super().setUp()
+		self.enterContext(patch.object(crm_sales_order, "is_job_enqueued", return_value=False))
 		self.enterContext(patch("crm_integration.crm_integration.sales_order.now", return_value="2026-10-26 00:00:00"))
 		self.enterContext(patch("crm_integration.crm_integration.production_routing.get_company_direct_product_prefixes", return_value=frozenset({"NSF"})))
 		def scoped_read(name):
@@ -409,6 +410,21 @@ class TestSalesOrderPermissions(UnitTestCase):
 		):
 			get_mes_integration_services()
 
+	def test_new_confirmation_waits_for_previous_worker_to_finish_logging(self):
+		doc = self.make_sales_order()
+		with (patch.object(frappe, "get_doc", return_value=doc),
+			patch.object(crm_sales_order, "is_crm_integration_enabled", return_value=True),
+			patch.object(crm_sales_order, "is_job_enqueued", return_value=True) as busy,
+			patch.object(crm_sales_order, "create_crm_log") as audit,
+			patch.object(crm_sales_order, "set_process_status") as status,
+			patch.object(crm_sales_order, "enqueue_confirm_deposit_and_push_to_mes") as enqueue,
+			self.assertRaises(frappe.ValidationError)):
+			confirm_deposit_and_push_to_mes("SO-001")
+		busy.assert_called_once_with("crm-confirm-deposit-SO-001")
+		audit.assert_not_called()
+		status.assert_not_called()
+		enqueue.assert_not_called()
+
 	def test_confirm_deposit_job_is_deduplicated(self):
 		with patch.object(frappe, "enqueue") as enqueue:
 			enqueue_confirm_deposit_and_push_to_mes("SO-001")
@@ -454,6 +470,7 @@ class TestSalesOrderPermissions(UnitTestCase):
 
 		with (
 			patch.object(frappe, "get_doc", return_value=doc),
+			patch.object(frappe.db, "get_value", return_value=None),
 			patch(
 				"crm_integration.crm_integration.sales_order.is_crm_integration_enabled",
 				return_value=True,
@@ -475,7 +492,7 @@ class TestSalesOrderPermissions(UnitTestCase):
 		rollback.assert_called_once_with()
 		restore_status.assert_called_once_with("SO-001")
 		create_log.assert_called_once()
-		commit.assert_called_once_with()
+		self.assertEqual(commit.call_count, 2)
 
 	def test_mes_failure_preserves_confirmed_crm_production_milestone(self):
 		doc = frappe._dict(

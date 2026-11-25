@@ -15,7 +15,7 @@ from crm_integration.crm_integration.status_push_failure import redact_evidence,
 class TestCRMStatusFailureRollback(TestCase):
 	def setUp(self):
 		self.order = frappe._dict(
-			name="SO-LOG-TEST", custom_crm_order_no="CRM-LOG-TEST", company="TEST",
+			name="SO-LOG-TEST", custom_crm_order_no="CRM-LOG-TEST", company="TEST", docstatus=1,
 			custom_crm_approval_round=0, custom_process_status=flow.DEPOSIT_CONFIRMATION_PROCESSING,
 			custom_remark="private remark must not be logged",
 		)
@@ -31,7 +31,8 @@ class TestCRMStatusFailureRollback(TestCase):
 		self.enterContext(patch.object(flow, "update_crm_log"))
 		self.enterContext(patch.object(frappe, "log_error"))
 		self.enterContext(patch.object(frappe, "get_doc", return_value=self.order))
-		self.enterContext(patch.object(frappe.db, "get_value"))
+		self.enterContext(patch.object(frappe.db, "get_value",
+			return_value=frappe._dict(name="TEST-AUDIT", status="Pending")))
 		self.enterContext(patch.object(flow, "crm_sales_order_creation_lock", return_value=nullcontext()))
 		self.rollback = self.enterContext(patch.object(frappe.db, "rollback", side_effect=self.rollback_logs))
 		self.commit = self.enterContext(patch.object(frappe.db, "commit", side_effect=lambda: self.operations.append("commit")))
@@ -66,10 +67,10 @@ class TestCRMStatusFailureRollback(TestCase):
 		), self.assertRaises(frappe.ValidationError) as raised:
 			flow.confirm_deposit_and_push_to_mes_job(self.order.name, audit_log="TEST-AUDIT")
 		self.rollback.assert_called_once_with()
-		self.commit.assert_called_once_with()
+		self.assertEqual(self.commit.call_count, 2)
 		self.restore.assert_called_once_with(self.order.name)
 		self.audit.assert_called_once_with("TEST-AUDIT", self.order.name, "Failed", flow.PENDING_DEPOSIT_CONFIRMATION)
-		self.assertEqual(self.operations[-4:], ["rollback", flow.get_crm_status_event(failed_status), "Confirm Deposit External Sync", "commit"])
+		self.assertEqual(self.operations[-5:], ["rollback", "commit", flow.get_crm_status_event(failed_status), "Confirm Deposit External Sync", "commit"])
 		self.assertEqual(len(self.logs), 2)
 		for log in self.logs:
 			self.assertEqual(log["status"], "Failed")

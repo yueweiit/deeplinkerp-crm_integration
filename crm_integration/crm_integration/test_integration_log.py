@@ -7,6 +7,33 @@ from crm_integration.crm_integration import integration_log
 
 
 class TestCRMIntegrationLog(TestCase):
+	def test_create_propagates_transaction_errors_without_attempting_more_db_writes(self):
+		for error_type in integration_log.TRANSACTION_ERRORS:
+			with (self.subTest(error_type=error_type), patch.object(frappe, "db", MagicMock()),
+				patch.object(frappe, "get_doc") as get_doc, patch.object(frappe, "log_error") as error_log):
+				error = error_type("transaction invalidated")
+				get_doc.return_value.insert.side_effect = error
+				with self.assertRaises(error_type) as caught:
+					integration_log.create_crm_log(direction="Outbound", event="Test", user="Administrator")
+				self.assertIs(caught.exception, error)
+				error_log.assert_not_called()
+
+	def test_update_propagates_transaction_errors(self):
+		for error_type in integration_log.TRANSACTION_ERRORS:
+			with (self.subTest(error_type=error_type), patch.object(frappe, "db", MagicMock()) as db,
+				patch.object(frappe, "log_error") as error_log):
+				db.set_value.side_effect = error_type("transaction invalidated")
+				with self.assertRaises(error_type):
+					integration_log.update_crm_log(frappe._dict(name="TEST-LOG"), status="Failed")
+				error_log.assert_not_called()
+
+	def test_ordinary_logging_failure_remains_best_effort(self):
+		with (patch.object(frappe, "db", MagicMock()), patch.object(frappe, "get_doc") as get_doc,
+			patch.object(frappe, "log_error") as error_log):
+			get_doc.return_value.insert.side_effect = frappe.ValidationError("invalid optional log")
+			self.assertIsNone(integration_log.create_crm_log(direction="Outbound", event="Test", user="Administrator"))
+			error_log.assert_called_once()
+
 	def test_create_defaults_missing_http_status_to_zero(self):
 		for values in ({}, {"http_status_code": None}):
 			with (

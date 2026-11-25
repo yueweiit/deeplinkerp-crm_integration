@@ -75,6 +75,24 @@ class TestCRMOrderRevision(UnitTestCase):
 		op.save.assert_called_once()
 		commit.assert_called_once()
 
+	def test_transaction_failure_does_not_use_lost_savepoint_or_commit_operation(self):
+		for error_type in (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+			with (self.subTest(error_type=error_type),
+				patch("crm_integration.crm_integration.order_revision.validate_crm_api_user"),
+				patch("crm_integration.crm_integration.order_revision.crm_sales_order_creation_lock", return_value=nullcontext()),
+				patch.object(frappe.db, "get_value", return_value=None),
+				patch.object(frappe.db, "savepoint"),
+				patch.object(frappe.db, "rollback") as rollback,
+				patch.object(frappe.db, "commit") as commit,
+				patch.object(frappe, "get_doc") as get_doc):
+				error = error_type("transaction invalidated by logging")
+				with self.assertRaises(error_type) as caught:
+					run_operation(self.make_revoke_payload(), "ORDER_REVOKE", MagicMock(side_effect=error))
+				self.assertIs(caught.exception, error)
+				rollback.assert_called_once_with()
+				commit.assert_not_called()
+				get_doc.return_value.save.assert_not_called()
+
 	def test_rejected_operation_rolls_back_business_and_persists_result(self):
 		op = MagicMock()
 		with (

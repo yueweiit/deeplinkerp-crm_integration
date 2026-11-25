@@ -4,6 +4,9 @@ from crm_integration.crm_integration.auth import is_crm_api_user
 from crm_integration.crm_integration.settings import is_crm_integration_enabled
 
 
+TRANSACTION_ERRORS = (frappe.QueryDeadlockError, frappe.QueryTimeoutError)
+
+
 def create_crm_log(
 	direction,
 	event,
@@ -45,6 +48,10 @@ def create_crm_log(
 		)
 		log.insert(ignore_permissions=True)
 		return log
+	except TRANSACTION_ERRORS:
+		# InnoDB may already have rolled back the entire caller transaction.
+		# Continuing as if only the optional log failed can lose business writes.
+		raise
 	except Exception:
 		frappe.log_error(title="Failed to create CRM Integration Log", message=frappe.get_traceback())
 		return None
@@ -65,6 +72,8 @@ def update_crm_log(log, **values):
 				updates[fieldname] = value
 
 		frappe.db.set_value("CRM Integration Log", log.name, updates, update_modified=True)
+	except TRANSACTION_ERRORS:
+		raise
 	except Exception:
 		frappe.log_error(title="Failed to update CRM Integration Log", message=frappe.get_traceback())
 

@@ -16,7 +16,7 @@ from crm_integration.crm_integration.delivery_note import (
 	get_crm_commercial_order_fingerprint,
 	preview_delivery_note_from_crm,
 )
-from crm_integration.crm_integration.integration_log import create_crm_log, update_crm_log
+from crm_integration.crm_integration.integration_log import TRANSACTION_ERRORS, create_crm_log, update_crm_log
 from crm_integration.crm_integration.production_routing import (
 	EXTERNAL_PURCHASE, MIXED, PRODUCT_SOURCES, get_production_route,
 )
@@ -577,6 +577,10 @@ def complete_missing_crm_sales_order_items(payload):
 			if not log:
 				frappe.throw(_("补全回执保存失败，原生补行已中止；请勿将本次操作视为成功。"))
 			return response
+		except TRANSACTION_ERRORS:
+			# The engine may have removed the savepoint along with the whole transaction.
+			frappe.db.rollback()
+			raise
 		except Exception:
 			frappe.db.rollback(save_point=savepoint)
 			raise

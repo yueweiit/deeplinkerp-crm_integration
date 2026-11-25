@@ -48,9 +48,13 @@ CRM 集成日志的 `http_status_code=0` 表示没有可用的 HTTP 状态码；
 
 ### 财务放行失败时的 CRM 响应日志
 
-`push_sales_order_status_to_crm` 遇到 HTTP 4xx/5xx、连接失败或超时时，以既有 `ValidationError` 携带脱敏的失败证据；不提前提交业务事务。`confirm_deposit_and_push_to_mes_job` 完成业务回滚、恢复待确认状态后，重建具体失败事件（如 `Confirmed Deposit Push Production` / `In Production`）的 CRM 集成日志，并在 `Confirm Deposit External Sync` 中保存同一请求摘要、响应、HTTP 状态、外部状态和 traceId，随既有失败审计事务提交。此前被回滚的历史响应无法通过此次修改恢复。
+`push_sales_order_status_to_crm` 遇到 HTTP 4xx/5xx、连接失败或超时时，以既有 `ValidationError` 携带脱敏的失败证据；记录 HTTP 失败时若发生数据库死锁或锁超时，则保留相同证据并向上抛出事务异常，不提前提交业务事务。通用 `integration_log.py` 不吞掉这两类事务异常，避免数据库已撤销业务写入后调用方继续执行。
 
-日志不保存鉴权请求头、备注及附件；请求仅保留系统来源、ERP/CRM 单号、审批轮次、状态和 traceId。URL 移除用户信息、查询参数和片段；失败响应和异常说明对凭据字段、已知密钥及常见鉴权文本做脱敏，带空格、转义字符或未闭合引号的凭据值整体遮盖；输出限制深度、节点和文本长度。大响应优先保留 errorCode/code、traceId、message 等诊断摘要，先固定字段名再处理值，被截断的 data/errors 保留字段名并显示截断标记。无 HTTP 响应时状态码记 `0`，保留异常类型。成功请求、状态恢复、收款和财务权限规则不变。此修复复用现有日志字段，无新增数据库结构；定位测试见 `test_status_push_failure.py`，生产仍需发布新代码并重启相关进程。
+`confirm_deposit_and_push_to_mes_job` 回滚失败业务后，先在 CRM 订单锁、订单行锁及最新审核记录锁内确认仍为本次 Pending 审核，将订单恢复为待确认、审核置为 Failed，并在同一短事务提交。旧任务不覆盖新审核、已解决审核、取消或已经推进的订单；无审核 ID 的旧任务仅在没有审核记录时兼容恢复。随后在独立事务重建具体失败事件（如 `Confirmed Deposit Push Production` / `In Production`）及 `Confirm Deposit External Sync` 日志，保存相同请求摘要、响应、HTTP 状态、外部状态和 traceId。恢复和日志事务遇到死锁/锁超时各最多尝试 3 次，均先完整回滚；只重试本地数据库工作，不重复发送 CRM/MES 请求。日志重试耗尽时业务恢复仍保留，并记录服务端错误；业务恢复重试耗尽则明确报错，不提交部分状态。提交响应异常不自动重试，须核验实际数据库结果。已持久化的 E3 生产事实和贸易款回执状态保持不变，历史卡住订单须另行核验恢复，不自动扫描或批量改写。
+
+旧 worker 在保存日志期间仍占用同一 RQ job ID；新一轮人工确认会先检查该任务是否仍在排队/执行，忙时使用既有提示拒绝，不创建新审核或改成 Processing，避免任务被 RQ 去重后无人执行。公共日志的事务异常也传递到 C2 补行和订单修订入口：这两处完整回滚并抛出原异常，不再对可能已失效的保存点回滚，不自动重放业务操作。
+
+日志不保存鉴权请求头、备注及附件；请求仅保留系统来源、ERP/CRM 单号、审批轮次、状态和 traceId。URL 移除用户信息、查询参数和片段；失败响应和异常说明对凭据字段、已知密钥及常见鉴权文本做脱敏，带空格、转义字符或未闭合引号的凭据值整体遮盖；输出限制深度、节点和文本长度。大响应优先保留 errorCode/code、traceId、message 等诊断摘要，先固定字段名再处理值，被截断的 data/errors 保留字段名并显示截断标记。无 HTTP 响应时状态码记 `0`，保留异常类型。此前被回滚的历史响应无法恢复；收款和财务权限规则不变，无新增数据库结构或 API 字段。回归入口为 `test_finance_sync_recovery.py`、`test_integration_log.py`、`test_status_push_failure.py`；生产仍需发布新代码并重启相关进程，且 CRM 自身的业务拒绝需另行处理。
 
 ### CRM 产品来源与 MES 路由
 

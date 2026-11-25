@@ -10,6 +10,7 @@ from frappe import _
 from frappe.utils import cint, flt
 
 from crm_integration.crm_integration.auth import validate_crm_api_user
+from crm_integration.crm_integration.integration_log import TRANSACTION_ERRORS
 from crm_integration.crm_integration.sales_order import (
 	DEPOSIT_CONFIRMATION_PROCESSING,
 	PENDING_CONFIRMATION,
@@ -817,6 +818,10 @@ def run_operation(value, operation_type, executor):
 			result["idempotentReplay"] = False
 			op.status = "SUCCEEDED"
 			op.erp_order_id = result.get("effectiveErpOrderId") or result.get("revokedErpOrderId")
+		except TRANSACTION_ERRORS:
+			# Do not mask a full transaction rollback with a missing-savepoint error.
+			frappe.db.rollback()
+			raise
 		except Exception as exc:
 			frappe.db.rollback(save_point="crm_order_business")
 			op.status = "REJECTED" if isinstance(exc, (frappe.ValidationError, frappe.PermissionError)) else "FAILED"
