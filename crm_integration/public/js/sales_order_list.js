@@ -46,6 +46,7 @@ sales_order_list_settings.formatters = {
 		const colors = {
 			"Pending Confirmation": "orange",
 			"Rejected": "red",
+			"MES Rejected": "red",
 			"Pending Deposit Confirmation": "yellow",
 			"Deposit Confirmation Processing": "blue",
 			"Pending Production": "blue",

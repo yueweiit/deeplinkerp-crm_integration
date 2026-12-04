@@ -25,6 +25,7 @@ from crm_integration.crm_integration.settings import (
 
 PENDING_CONFIRMATION = "Pending Confirmation"
 REJECTED = "Rejected"
+MES_REJECTED = "MES Rejected"
 PENDING_DEPOSIT_CONFIRMATION = "Pending Deposit Confirmation"
 DEPOSIT_CONFIRMATION_PROCESSING = "Deposit Confirmation Processing"
 PENDING_PRODUCTION = "Pending Production"
@@ -235,7 +236,8 @@ def is_paused_crm_shipment_status(external_status):
 
 
 def push_sales_order_status_to_crm(
-	sales_order, external_status, remark=None, production_batch_no=None
+	sales_order, external_status, remark=None, production_batch_no=None, *, require_business_ack=False,
+	trace_id=None,
 ):
 	if is_paused_crm_shipment_status(external_status):
 		return None
@@ -248,12 +250,13 @@ def push_sales_order_status_to_crm(
 	if not external_order_id:
 		frappe.throw(_("缺少 CRM 订单编号，无法推送状态到 CRM。"))
 
-	if external_status == CRM_STATUS_FINANCE_APPROVED:
-		trace_id = make_finance_approved_trace_id(sales_order.name, sales_order.get("custom_crm_approval_round"))
-	elif external_status == CRM_STATUS_PRODUCTION_PROGRESS_REPORTED:
-		trace_id = make_production_progress_trace_id(external_order_id, production_batch_no)
-	else:
-		trace_id = make_crm_trace_id(sales_order.name, external_status)
+	if trace_id is None:
+		if external_status == CRM_STATUS_FINANCE_APPROVED:
+			trace_id = make_finance_approved_trace_id(sales_order.name, sales_order.get("custom_crm_approval_round"))
+		elif external_status == CRM_STATUS_PRODUCTION_PROGRESS_REPORTED:
+			trace_id = make_production_progress_trace_id(external_order_id, production_batch_no)
+		else:
+			trace_id = make_crm_trace_id(sales_order.name, external_status)
 	payload = {
 		"sourceSystem": "ERP",
 		"externalStatus": external_status,
@@ -294,9 +297,14 @@ def push_sales_order_status_to_crm(
 			headers=headers,
 			timeout=CRM_STATUS_API_TIMEOUT,
 			verify=get_crm_status_api_verify_ssl(),
+			allow_redirects=not require_business_ack,
 		)
 		response_payload = parse_crm_response(response)
 		response.raise_for_status()
+		if require_business_ack and (
+			not 200 <= response.status_code < 300 or not crm_status_acknowledged(response_payload)
+		):
+			raise requests.HTTPError(_("CRM did not confirm the order status in its response."), response=response)
 		if external_status == CRM_STATUS_FINANCE_APPROVED and isinstance(response_payload, dict) and response_payload.get("success") is False:
 			raise requests.HTTPError("CRM rejected FINANCE_APPROVED in the response body", response=response)
 	except requests.RequestException as exc:
@@ -341,6 +349,26 @@ def push_sales_order_status_to_crm(
 		f"Pushed Sales Order {sales_order.name} status {external_status} to CRM with traceId {payload['traceId']}"
 	)
 	return response_payload
+
+
+def crm_status_acknowledged(payload):
+	"""Accept an explicit success in the flat CRM reply or its business envelope."""
+	if not isinstance(payload, dict):
+		return False
+	if payload.get("success", True) is not True:
+		return False
+	if "code" in payload and str(payload["code"]) not in {"0", "200"}:
+		return False
+	if "data" not in payload:
+		return payload.get("success") is True
+
+	data = payload["data"]
+	return (
+		("code" in payload or payload.get("success") is True)
+		and isinstance(data, dict)
+		and data.get("success") is True
+		and ("code" not in data or str(data["code"]) in {"0", "200"})
+	)
 
 
 def enqueue_sales_order_status_to_crm(
@@ -917,7 +945,7 @@ def prevent_rejected_sales_order_submit(doc, method=None):
 	if not is_crm_integration_enabled(doc.get("company")):
 		return
 
-	if doc.get("custom_process_status") == REJECTED:
+	if doc.get("custom_process_status") in {REJECTED, MES_REJECTED}:
 		frappe.throw(_("已驳回的销售订单不能提交。"))
 
 

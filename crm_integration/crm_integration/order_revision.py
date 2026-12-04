@@ -11,6 +11,10 @@ from frappe.utils import cint, flt
 
 from crm_integration.crm_integration.auth import validate_crm_api_user
 from crm_integration.crm_integration.integration_log import TRANSACTION_ERRORS
+from crm_integration.crm_integration.order_rejection import (
+	MESRejectionNotificationPending,
+	assert_mes_rejection_notified,
+)
 from crm_integration.crm_integration.sales_order import (
 	DEPOSIT_CONFIRMATION_PROCESSING,
 	PENDING_CONFIRMATION,
@@ -721,7 +725,8 @@ def execute_resubmit(payload):
 	check_version(old_doc, payload, require_same_approval_round=False)
 	# Financial rejection uses native cancellation and persists Rejected without
 	# an R3 operation record. Ordinary manual cancellation remains ineligible.
-	if old_doc.custom_process_status != REJECTED and not frappe.db.exists(
+	mes_rejected = assert_mes_rejection_notified(old_doc)
+	if not mes_rejected and old_doc.custom_process_status != REJECTED and not frappe.db.exists(
 		"CRM Order Operation", {"operation_type": "ORDER_REVOKE", "status": "SUCCEEDED", "erp_order_id": old.name}
 	):
 		raise CRMOrderConflict(_("原 ERP 单未通过 CRM 审批撤回或财务驳回取消，不能自动重新提交。"))
@@ -789,6 +794,9 @@ def run_operation(value, operation_type, executor):
 	canonical = json.dumps(business_payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 	digest = hashlib.sha256(canonical.encode()).hexdigest()
 	with crm_sales_order_creation_lock(payload["crmOrderNo"]):
+		if operation_type == "ORDER_RESUBMIT":
+			# R4 may have waited for A9 or its worker. Refresh authentication's read view.
+			frappe.db.rollback()
 		old = frappe.db.get_value("CRM Order Operation", payload["operationId"], ["request_hash", "result_payload", "status"])
 		if old:
 			if old[0] != digest:
@@ -824,12 +832,16 @@ def run_operation(value, operation_type, executor):
 			raise
 		except Exception as exc:
 			frappe.db.rollback(save_point="crm_order_business")
-			op.status = "REJECTED" if isinstance(exc, (frappe.ValidationError, frappe.PermissionError)) else "FAILED"
-			reason_code = (
-			"PERMISSION_DENIED" if isinstance(exc, frappe.PermissionError) else
-			"ORDER_CONFLICT" if isinstance(exc, CRMOrderConflict) else
-			"VALIDATION_FAILED" if isinstance(exc, frappe.ValidationError) else "INTERNAL_ERROR"
-		)
+			if isinstance(exc, MESRejectionNotificationPending):
+				op.status = "FAILED"
+				reason_code = "MES_REJECTION_NOTIFICATION_PENDING"
+			else:
+				op.status = "REJECTED" if isinstance(exc, (frappe.ValidationError, frappe.PermissionError)) else "FAILED"
+				reason_code = (
+					"PERMISSION_DENIED" if isinstance(exc, frappe.PermissionError) else
+					"ORDER_CONFLICT" if isinstance(exc, CRMOrderConflict) else
+					"VALIDATION_FAILED" if isinstance(exc, frappe.ValidationError) else "INTERNAL_ERROR"
+				)
 			result = {"operationId": payload["operationId"], "operationStatus": op.status,
 				"status": "error", "reasonCode": reason_code, "message": str(exc),
 				"sideEffects": False, "retryable": op.status == "FAILED",

@@ -536,3 +536,46 @@ Parent item group {0} must be a group node.,El grupo de artículos superior {0} 
 Item group {0} has child nodes and cannot be converted to a leaf.,El grupo de artículos {0} tiene nodos secundarios y no se puede convertir en un nodo hoja.
 Field {0} must be a string.,El campo {0} debe ser una cadena de texto.
 Field {0} must be an integer between 1 and {1}.,El campo {0} debe ser un número entero entre 1 y {1}.
+CRM Order Rejection,Registro de rechazo de pedido CRM
+MES Rejected,Rechazado por MES
+MES Request ID,ID de solicitud MES
+ERP Sales Order,Pedido de venta ERP
+CRM Approval Round,Ronda de aprobación CRM
+Company,Empresa
+MES Rejection Reason,Motivo del rechazo MES
+CRM Notification Status,Estado de notificación CRM
+Notification Attempts,Intentos de notificación
+Next Notification Attempt,Próximo intento de notificación
+CRM Notified At,Fecha de confirmación CRM
+Notification Error,Error de notificación
+Requested By,Solicitado por
+CRM Trace ID,ID de seguimiento CRM
+CRM Rejection Remark,Observación del rechazo CRM
+Notified,Notificado
+MES rejection schema is not ready. Migrate the CRM integration app first.,El esquema de rechazo MES no está disponible. Migre primero la aplicación de integración CRM.
+"Provide requestId, externalOrderId, orderNo and reason for MES rejection.","El rechazo MES requiere requestId, externalOrderId, orderNo y reason."
+{0} must be a non-empty trimmed string of at most {1} characters.,"{0} debe ser una cadena no vacía, sin espacios al inicio ni al final, de hasta {1} caracteres."
+The CRM order number does not match this ERP order.,El número de pedido CRM no coincide con este pedido ERP.
+This requestId was already used with different rejection content.,Este requestId ya se utilizó con un contenido de rechazo diferente.
+This ERP order already has a MES rejection. Query or retry the original requestId.,Este pedido ERP ya tiene un rechazo MES. Consulte o reintente con el requestId original.
+Rejected by MES: {0},Rechazado por MES: {0}
+CRM and MES integration must both be enabled for this company.,La empresa debe tener habilitadas las integraciones CRM y MES.
+Only a submitted order awaiting production can be rejected by MES.,MES solo puede rechazar pedidos enviados que estén pendientes de producción.
+This order has no confirmed MES fulfillment route.,Este pedido no tiene una ruta de cumplimiento MES confirmada.
+This is not the unique active ERP order for the CRM order number.,Este pedido no es el único pedido ERP activo para el número de pedido CRM.
+"This order has downstream production, stock, purchase, delivery or invoice records.","Este pedido tiene registros relacionados de producción, inventario, compra, entrega o facturación."
+The rejected order identity or approval round changed. CRM notification was stopped.,La identidad o la ronda de aprobación del pedido rechazado cambió. Se detuvo la notificación CRM.
+CRM notification retry limit reached. An administrator can retry it.,Se alcanzó el límite de reintentos de notificación CRM. Un administrador puede reintentarlo.
+CRM rejection notification failed. Check the integration logs before retrying.,Falló la notificación de rechazo CRM. Revise los registros de integración antes de reintentar.
+CRM notification retry requested by an administrator.,Un administrador solicitó reenviar la notificación CRM.
+The MES rejection has not been acknowledged by CRM. Retry its notification before resubmitting.,CRM aún no ha confirmado el rechazo MES. Reintente la notificación antes de volver a enviar el pedido.
+ERP cancelled; awaiting CRM notification,ERP cancelado; pendiente de notificar a CRM
+CRM notified; waiting for revision and reapproval,CRM notificado; pendiente de revisión y nueva aprobación
+CRM notification failed,Falló la notificación CRM
+MES rejection record is missing. Contact an administrator.,Falta el registro de rechazo MES. Contacte con un administrador.
+Retry CRM Notification,Reintentar notificación CRM
+Could not read the MES rejection status. Refresh the order to retry.,No se pudo leer el estado del rechazo MES. Actualice el pedido para reintentar.
+CRM did not confirm the order status in its response.,CRM no confirmó el estado del pedido en su respuesta.
+A newer ERP order exists for this CRM order number. Resolve it before rejecting the order.,Existe un pedido de ERP más reciente para este número de CRM. Resuélvalo antes de rechazar el pedido.
+The Stock Entry Sales Order field is missing. Migrate the MES integration app first.,Falta el campo de pedido de venta en el movimiento de inventario. Migre primero la aplicación de integración MES.
+The MES rejection record is missing or does not match this ERP order.,Falta el registro de rechazo MES o no coincide con este pedido de ERP.

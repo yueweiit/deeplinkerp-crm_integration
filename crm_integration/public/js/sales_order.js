@@ -76,6 +76,7 @@ function refresh_crm_integration_ui(frm) {
 	install_sales_invoice_source_tracker(frm);
 	add_production_flow_buttons(frm);
 	display_process_status(frm);
+	render_mes_rejection(frm);
 	render_payment_entry_link_in_details(frm);
 	restrict_fulfillment_creation(frm);
 }
@@ -85,7 +86,7 @@ function hide_submit_for_rejected_sales_order(frm) {
 		return;
 	}
 
-	if (!frm || !frm.doc || frm.doc.custom_process_status !== "Rejected") {
+	if (!frm || !frm.doc || !["Rejected", "MES Rejected"].includes(frm.doc.custom_process_status)) {
 		return;
 	}
 
@@ -365,6 +366,7 @@ function get_process_status_color(process_status) {
 	const color_map = {
 		"Pending Confirmation": "orange",
 		"Rejected": "red",
+		"MES Rejected": "red",
 		"Pending Deposit Confirmation": "yellow",
 		"Deposit Confirmation Processing": "blue",
 		"Pending Production": "blue",
@@ -377,6 +379,45 @@ function get_process_status_color(process_status) {
 	};
 
 	return color_map[process_status] || "gray";
+}
+
+async function render_mes_rejection(frm) {
+	if (frm.doc.custom_process_status !== "MES Rejected") return;
+	const name = frm.doc.name;
+	const generation = (frm.__mes_rejection_generation || 0) + 1;
+	frm.__mes_rejection_generation = generation;
+	try {
+		const { message: result } = await frappe.call({
+			method: "crm_integration.crm_integration.order_rejection.get_order_rejection",
+			args: { sales_order: name },
+		});
+		if (frm.doc.name !== name || frm.__mes_rejection_generation !== generation ||
+			frm.doc.custom_process_status !== "MES Rejected") return;
+		const escape = frappe.utils.escape_html;
+		const labels = {
+			Pending: __("ERP cancelled; awaiting CRM notification"),
+			Notified: __("CRM notified; waiting for revision and reapproval"),
+			Failed: __("CRM notification failed"),
+		};
+		const message = result
+			? `${escape(labels[result.status] || result.status)}<br>${escape(__("MES Rejection Reason"))}: ${escape(result.reason)}${result.error ? `<br>${escape(result.error)}` : ""}`
+			: escape(__("MES rejection record is missing. Contact an administrator."));
+		frm.set_intro(message, result?.crmNotified ? "blue" : "orange");
+		if (result && !result.crmNotified && frappe.user.has_role("System Manager")) {
+			frm.add_custom_button(__("Retry CRM Notification"), async () => {
+				await frappe.call({
+					method: "crm_integration.crm_integration.order_rejection.retry_notification",
+					args: { request_id: result.requestId }, freeze: true,
+				});
+				frm.reload_doc();
+			});
+		}
+	} catch (error) {
+		if (frm.doc.name === name && frm.__mes_rejection_generation === generation &&
+			frm.doc.custom_process_status === "MES Rejected") {
+			frm.set_intro(__("Could not read the MES rejection status. Refresh the order to retry."), "orange");
+		}
+	}
 }
 
 function get_current_remark(frm) {

@@ -413,3 +413,50 @@ Parent item group {0} must be a group node.,Parent item group {0} must be a grou
 Item group {0} has child nodes and cannot be converted to a leaf.,Item group {0} has child nodes and cannot be converted to a leaf.
 Field {0} must be a string.,Field {0} must be a string.
 Field {0} must be an integer between 1 and {1}.,Field {0} must be an integer between 1 and {1}.
+CRM Order Rejection,CRM Order Rejection
+MES Rejected,MES Rejected
+MES Request ID,MES Request ID
+ERP Sales Order,ERP Sales Order
+CRM Approval Round,CRM Approval Round
+CRM Order No,CRM Order No
+Company,Company
+MES Rejection Reason,MES Rejection Reason
+CRM Notification Status,CRM Notification Status
+Notification Attempts,Notification Attempts
+Next Notification Attempt,Next Notification Attempt
+CRM Notified At,CRM Notified At
+Notification Error,Notification Error
+Requested By,Requested By
+CRM Trace ID,CRM Trace ID
+Request SHA256,Request SHA256
+CRM Rejection Remark,CRM Rejection Remark
+Notified,Notified
+Pending,Pending
+Failed,Failed
+MES rejection schema is not ready. Migrate the CRM integration app first.,MES rejection schema is not ready. Migrate the CRM integration app first.
+"Provide requestId, externalOrderId, orderNo and reason for MES rejection.","Provide requestId, externalOrderId, orderNo and reason for MES rejection."
+{0} must be a non-empty trimmed string of at most {1} characters.,{0} must be a non-empty trimmed string of at most {1} characters.
+The CRM order number does not match this ERP order.,The CRM order number does not match this ERP order.
+This requestId was already used with different rejection content.,This requestId was already used with different rejection content.
+This ERP order already has a MES rejection. Query or retry the original requestId.,This ERP order already has a MES rejection. Query or retry the original requestId.
+Rejected by MES: {0},Rejected by MES: {0}
+CRM and MES integration must both be enabled for this company.,CRM and MES integration must both be enabled for this company.
+Only a submitted order awaiting production can be rejected by MES.,Only a submitted order awaiting production can be rejected by MES.
+This order has no confirmed MES fulfillment route.,This order has no confirmed MES fulfillment route.
+This is not the unique active ERP order for the CRM order number.,This is not the unique active ERP order for the CRM order number.
+"This order has downstream production, stock, purchase, delivery or invoice records.","This order has downstream production, stock, purchase, delivery or invoice records."
+The rejected order identity or approval round changed. CRM notification was stopped.,The rejected order identity or approval round changed. CRM notification was stopped.
+CRM notification retry limit reached. An administrator can retry it.,CRM notification retry limit reached. An administrator can retry it.
+CRM rejection notification failed. Check the integration logs before retrying.,CRM rejection notification failed. Check the integration logs before retrying.
+CRM notification retry requested by an administrator.,CRM notification retry requested by an administrator.
+The MES rejection has not been acknowledged by CRM. Retry its notification before resubmitting.,The MES rejection has not been acknowledged by CRM. Retry its notification before resubmitting.
+ERP cancelled; awaiting CRM notification,ERP cancelled; awaiting CRM notification
+CRM notified; waiting for revision and reapproval,CRM notified; waiting for revision and reapproval
+CRM notification failed,CRM notification failed
+MES rejection record is missing. Contact an administrator.,MES rejection record is missing. Contact an administrator.
+Retry CRM Notification,Retry CRM Notification
+Could not read the MES rejection status. Refresh the order to retry.,Could not read the MES rejection status. Refresh the order to retry.
+CRM did not confirm the order status in its response.,CRM did not confirm the order status in its response.
+A newer ERP order exists for this CRM order number. Resolve it before rejecting the order.,A newer ERP order exists for this CRM order number. Resolve it before rejecting the order.
+The Stock Entry Sales Order field is missing. Migrate the MES integration app first.,The Stock Entry Sales Order field is missing. Migrate the MES integration app first.
+The MES rejection record is missing or does not match this ERP order.,The MES rejection record is missing or does not match this ERP order.

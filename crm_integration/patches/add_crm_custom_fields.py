@@ -12,6 +12,7 @@ PROCESS_STATUS_OPTIONS = "\n".join(
 		"Partially Delivered",
 		"Completed",
 		"Rejected",
+		"MES Rejected",
 		"Cancelled",
 	]
 )

@@ -1,6 +1,8 @@
 """Product-source release regressions use mocked external calls and no business-data writes."""
 
 from contextlib import nullcontext
+from importlib.util import find_spec
+from unittest import skipUnless
 from unittest.mock import MagicMock, call, patch
 
 import frappe
@@ -546,6 +548,7 @@ class TestDurableProductionRoute(UnitTestCase):
 			flow.run_confirm_deposit_sync(order("NSF4030112104"))
 		crm.assert_not_called(); mes.assert_not_called()
 
+	@skipUnless(find_spec("mes_integration"), "Optional MES integration app is not installed")
 	def test_order_snapshot_survives_log_deletion_and_company_rule_changes(self):
 		from mes_integration.mes_integration.settings import requires_sales_order_mes_sync
 		for route in (routing.DIRECT, routing.MES):
@@ -561,6 +564,7 @@ class TestDurableProductionRoute(UnitTestCase):
 			self.assertEqual(routing.get_effective_production_route(doc), routing.MES)
 		config.assert_not_called()
 
+	@skipUnless(find_spec("mes_integration"), "Optional MES integration app is not installed")
 	def test_unknown_historical_route_is_not_guessed_from_current_product_list(self):
 		from mes_integration.mes_integration import sales_order as callbacks
 		doc = frappe._dict(name="OLD-UNKNOWN-SO", docstatus=1, custom_crm_order_no="OLD-CRM", custom_process_status="Pending Final Payment")

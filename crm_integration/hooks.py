@@ -189,6 +189,10 @@ doc_events = {
 # Scheduled Tasks
 # ---------------
 
+scheduler_events = {
+	"cron": {"*/5 * * * *": ["crm_integration.crm_integration.order_rejection.recover_notifications"]}
+}
+
 # scheduler_events = {
 # 	"all": [
 # 		"crm_integration.tasks.all"

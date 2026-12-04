@@ -37,6 +37,14 @@ bench --site <目标站点> execute crm_integration.setup.sync_custom_fields
 CRM 集成日志的 `http_status_code=0` 表示没有可用的 HTTP 状态码；创建和更新日志时将显式的
 `None` 转为 `0`，保留已有状态码及原始错误内容，避免内部异常再次触发日志非空约束错误。
 
+### MES 驳回及 CRM 重审批
+
+`crm_integration.crm_integration.order_rejection` 接收经 MES App 鉴权的驳回：待生产 MES 订单的原生取消与 `CRM Order Rejection` 一起提交，再异步沿用 `FINANCE_REJECTED`。内部状态 `MES Rejected` 与通知进度分开保存，CRM 未确认前不允许 R4 重提。旧财务驳回阶段限制保持不变。每 5 分钟限量恢复到期通知，最多累计 6 次；System Manager 可在订单表单重试，复用原 traceId。只更新字段不足以部署，目标站点需正常迁移创建 DocType/索引、更新状态选项并注册 scheduler，且需要 short worker；生产发布仍须授权。完整契约见根文档仓库的 `docs/mes_integration/ERP-MES双向接口对接文档.md` A9/A10 和 CRM 对接文档 E1/R4。
+
+回归模块：`crm_integration.crm_integration.test_order_rejection`、`test_order_revision`、`test_status_push_failure`；页面测试：`node --test crm_integration/tests-mes-rejection.test.js`。`test_order_rejection_integration` 需显式设置 `RUN_MES_REJECTION_INTEGRATION=1`，只允许运行于名称含 qa/test 标记且已初始化 ERPNext、安装 CRM/MES 的隔离站点。该组使用真实原生单据和数据库事务，拦截全部外部 HTTP/任务发送，测试取消、通知失败/恢复、R4 和并发重复；由于接口显式提交，会保留独立编号的 QA 单据，禁止在 dev 或生产运行。
+
+MES 来源 E1 要求明确的 JSON 业务成功回执。R4 等待回执时返回可重试的 `MES_REJECTION_NOTIFICATION_PENDING`，确认后复用原操作号和原报文。隔离测试也验证了驳回与入库的行锁，以及两张订单并发占用同一请求号的回滚。
+
 ### ERP 发货状态推送开关
 
 `crm_shipment_status_push_enabled` 默认是 `1`，保持既有行为。需要暂停的站点通过

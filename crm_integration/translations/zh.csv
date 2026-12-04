@@ -204,3 +204,46 @@ Parent item group {0} must be a group node.,上级物料组 {0} 必须是分组�
 Item group {0} has child nodes and cannot be converted to a leaf.,物料组 {0} 存在子节点，不能改为叶子组。
 Field {0} must be a string.,字段 {0} 必须是字符串。
 Field {0} must be an integer between 1 and {1}.,字段 {0} 必须是 1 到 {1} 之间的整数。
+CRM Order Rejection,CRM 订单驳回记录
+MES Rejected,MES 已驳回
+MES Request ID,MES 请求编号
+ERP Sales Order,ERP 销售订单
+CRM Approval Round,CRM 审批轮次
+Company,公司
+MES Rejection Reason,MES 驳回原因
+CRM Notification Status,CRM 通知状态
+Notification Attempts,通知尝试次数
+Next Notification Attempt,下次通知时间
+CRM Notified At,CRM 确认时间
+Notification Error,通知错误
+Requested By,请求账号
+CRM Trace ID,CRM 追踪编号
+CRM Rejection Remark,CRM 驳回说明
+Notified,已通知
+MES rejection schema is not ready. Migrate the CRM integration app first.,MES 驳回数据结构尚未就绪，请先迁移 CRM 集成应用。
+"Provide requestId, externalOrderId, orderNo and reason for MES rejection.",MES 驳回必须提供 requestId、externalOrderId、orderNo 和 reason。
+{0} must be a non-empty trimmed string of at most {1} characters.,{0} 必须为非空字符串，不能包含首尾空格，且最多 {1} 个字符。
+The CRM order number does not match this ERP order.,CRM 订单号与该 ERP 订单不匹配。
+This requestId was already used with different rejection content.,该 requestId 已用于不同的驳回内容。
+This ERP order already has a MES rejection. Query or retry the original requestId.,该 ERP 订单已有 MES 驳回记录，请查询或重试原 requestId。
+Rejected by MES: {0},MES 驳回：{0}
+CRM and MES integration must both be enabled for this company.,该公司必须同时启用 CRM 和 MES 集成。
+Only a submitted order awaiting production can be rejected by MES.,仅已提交且处于待生产阶段的订单可由 MES 驳回。
+This order has no confirmed MES fulfillment route.,该订单没有已确认的 MES 履约路径。
+This is not the unique active ERP order for the CRM order number.,该订单不是此 CRM 订单号唯一有效的 ERP 订单。
+"This order has downstream production, stock, purchase, delivery or invoice records.",该订单已有生产、库存、采购、发货或发票关联记录。
+The rejected order identity or approval round changed. CRM notification was stopped.,被驳回订单的身份或审批轮次已变化，已停止通知 CRM。
+CRM notification retry limit reached. An administrator can retry it.,CRM 通知已达到重试上限，管理员可手动重试。
+CRM rejection notification failed. Check the integration logs before retrying.,CRM 驳回通知失败，请核对集成日志后重试。
+CRM notification retry requested by an administrator.,管理员请求重新发送 CRM 通知。
+The MES rejection has not been acknowledged by CRM. Retry its notification before resubmitting.,CRM 尚未确认 MES 驳回通知，请先重试通知再重新提交。
+ERP cancelled; awaiting CRM notification,ERP 已取消，等待通知 CRM
+CRM notified; waiting for revision and reapproval,CRM 已确认，等待修改并重新审批
+CRM notification failed,CRM 通知失败
+MES rejection record is missing. Contact an administrator.,缺少 MES 驳回记录，请联系管理员。
+Retry CRM Notification,重试通知 CRM
+Could not read the MES rejection status. Refresh the order to retry.,无法读取 MES 驳回状态，请刷新订单重试。
+CRM did not confirm the order status in its response.,CRM 响应未确认订单状态。
+A newer ERP order exists for this CRM order number. Resolve it before rejecting the order.,该 CRM 订单号已有更新的 ERP 订单，请先处理后再驳回。
+The Stock Entry Sales Order field is missing. Migrate the MES integration app first.,物料移动缺少销售订单字段，请先迁移 MES 集成。
+The MES rejection record is missing or does not match this ERP order.,MES 驳回记录缺失，或与此 ERP 订单不一致。

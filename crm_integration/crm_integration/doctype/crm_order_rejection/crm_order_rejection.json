@@ -1,0 +1,156 @@
+{
+ "doctype": "DocType",
+ "name": "CRM Order Rejection",
+ "module": "Crm Integration",
+ "autoname": "field:request_id",
+ "engine": "InnoDB",
+ "field_order": [
+  "request_id",
+  "sales_order",
+  "company",
+  "crm_order_no",
+  "crm_approval_round",
+  "reason",
+  "status",
+  "attempt_count",
+  "retry_after",
+  "notified_at",
+  "last_error",
+  "requested_by",
+  "trace_id",
+  "request_hash",
+  "crm_remark"
+ ],
+ "fields": [
+  {
+   "fieldname": "request_id",
+   "fieldtype": "Data",
+   "label": "MES Request ID",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1,
+   "length": 140,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Data",
+   "label": "ERP Sales Order",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1,
+   "length": 140,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "read_only": 1,
+   "options": "Company",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "crm_order_no",
+   "fieldtype": "Data",
+   "label": "CRM Order No",
+   "read_only": 1,
+   "reqd": 1,
+   "length": 140
+  },
+  {
+   "fieldname": "crm_approval_round",
+   "fieldtype": "Int",
+   "label": "CRM Approval Round",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reason",
+   "fieldtype": "Small Text",
+   "label": "MES Rejection Reason",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "CRM Notification Status",
+   "read_only": 1,
+   "options": "Pending\nNotified\nFailed",
+   "default": "Pending",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "attempt_count",
+   "fieldtype": "Int",
+   "label": "Notification Attempts",
+   "read_only": 1,
+   "default": "0"
+  },
+  {
+   "fieldname": "retry_after",
+   "fieldtype": "Datetime",
+   "label": "Next Notification Attempt",
+   "search_index": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "notified_at",
+   "fieldtype": "Datetime",
+   "label": "CRM Notified At",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_error",
+   "fieldtype": "Small Text",
+   "label": "Notification Error",
+   "read_only": 1
+  },
+  {
+   "fieldname": "requested_by",
+   "fieldtype": "Link",
+   "label": "Requested By",
+   "read_only": 1,
+   "options": "User",
+   "reqd": 1
+  },
+  {
+   "fieldname": "trace_id",
+   "fieldtype": "Data",
+   "label": "CRM Trace ID",
+   "read_only": 1,
+   "length": 140,
+   "reqd": 1
+  },
+  {
+   "fieldname": "request_hash",
+   "fieldtype": "Data",
+   "label": "Request SHA256",
+   "read_only": 1,
+   "length": 64,
+   "reqd": 1,
+   "hidden": 1
+  },
+  {
+   "fieldname": "crm_remark",
+   "fieldtype": "Small Text",
+   "label": "CRM Rejection Remark",
+   "read_only": 1,
+   "reqd": 1,
+   "hidden": 1
+  }
+ ],
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "track_changes": 1
+}

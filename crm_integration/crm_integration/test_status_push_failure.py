@@ -113,6 +113,39 @@ class TestCRMStatusFailureRollback(TestCase):
 		self.assertEqual(self.logs[0]["response_payload"]["errorCode"], "INVALID_STATE")
 		self.assertEqual(self.logs[0]["status"], "Failed")
 
+	def test_mes_rejection_http_200_business_failure_is_not_acknowledged(self):
+		with patch.object(flow.requests, "post", return_value=self.response(200, {"success": False})), \
+			self.assertRaises(frappe.ValidationError) as raised:
+			flow.push_sales_order_status_to_crm(self.order, flow.CRM_STATUS_FINANCE_REJECTED,
+				require_business_ack=True)
+		self.assertEqual(raised.exception.crm_status_failure["http_status_code"], 200)
+		self.assertEqual(raised.exception.crm_status_failure["external_status"], "FINANCE_REJECTED")
+
+	def test_legacy_finance_rejection_response_semantics_remain_unchanged(self):
+		with patch.object(flow.requests, "post", return_value=self.response(200, {"success": False})):
+			self.assertEqual(flow.push_sales_order_status_to_crm(self.order, flow.CRM_STATUS_FINANCE_REJECTED),
+				{"success": False})
+
+	def test_mes_rejection_rejects_unconfirmed_success_http_responses(self):
+		html = self.response(200)
+		html.headers["Content-Type"] = "text/html"
+		html._content = b"<html>Login</html>"
+		empty = self.response(204)
+		empty._content = b""
+		for response in (html, empty, self.response(200, {"code": 200, "data": {}}),
+			self.response(302, {"success": True})):
+			with self.subTest(status=response.status_code, content=response.content), patch.object(
+				flow.requests, "post", return_value=response
+			), self.assertRaises(frappe.ValidationError) as raised:
+				flow.push_sales_order_status_to_crm(self.order, flow.CRM_STATUS_FINANCE_REJECTED, require_business_ack=True)
+			self.assertEqual(raised.exception.crm_status_failure["http_status_code"], response.status_code)
+
+	def test_mes_rejection_uses_persisted_trace_even_after_generator_changes(self):
+		with patch.object(flow.requests, "post", return_value=self.response(200, {"success": True})) as post:
+			flow.push_sales_order_status_to_crm(self.order, flow.CRM_STATUS_FINANCE_REJECTED,
+				require_business_ack=True, trace_id="persisted-old-trace")
+		self.assertEqual(post.call_args.kwargs["json"]["traceId"], "persisted-old-trace")
+
 	def test_trade_finance_approval_payload_includes_known_crm_identity(self):
 		self.order.custom_crm_order_id = "CRM-ID-1"
 		self.order.custom_crm_approval_round = 2
