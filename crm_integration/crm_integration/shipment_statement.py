@@ -74,7 +74,14 @@ def _payable(doc):
 
 
 def shipment_values(doc, group=None):
-	"""Assign actual item-level taxes to their orders. Distribute header rounding once, in order."""
+	values = apportion_shipment_values(doc, group)
+	if values is None:
+		frappe.throw(_("合并出库的金额无法分摊到销售订单，请拆分出库单。"))
+	return values
+
+
+def apportion_shipment_values(doc, group=None):
+	"""Assign item taxes and header rounding once. A fixed total without item weights is indeterminate."""
 	precision = doc.precision("grand_total")
 	goods, item_order = defaultdict(float), {}
 	for row in doc.get("items", []):
@@ -98,7 +105,7 @@ def shipment_values(doc, group=None):
 			weights[item_order[row.get("item_row")]] += flt(row.get("amount")) / doc.conversion_rate
 	weight_total = sum(weights.values())
 	if not weight_total and total:
-		frappe.throw(_("合并出库的金额无法分摊到销售订单，请拆分出库单。"))
+		return None
 	result, allocated, cumulative = {}, 0, 0
 	keys = sorted(weights)
 	for key in keys:
