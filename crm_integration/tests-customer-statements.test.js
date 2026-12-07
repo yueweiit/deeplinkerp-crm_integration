@@ -306,6 +306,30 @@ test("advance details identify every applied shipment and preserve old customer 
 	assert.doesNotThrow(()=>ui.ledgerTable("advances",{advances:[{name:"PE-OLD",amount:10}]},"MXN"));
 });
 
+test("only affected advances show their recorded refunds or cancellations in staff and customer views", () => {
+	const {ui}=fixture();
+	const advances=[
+		{name:"PE-OLD",amount:100,allocated:20,available:80},
+		{name:"PE-PART",amount:100,allocated:25.125,available:40,refunded:34.875,status:"Partially Refunded"},
+		{name:"PE-FULL",amount:70,allocated:0,available:0,refunded:70,status:"Refunded"},
+		{name:"PE-VOID",amount:80,allocated:12.375,available:0,cancelled_amount:80,status:"Cancelled"},
+		{name:"PE-NEW",amount:20,allocated:0,available:20,refunded:0,cancelled_amount:0},
+	];
+	for (const withLinks of [true,false]) {
+		const html=ui.ledgerTable("advances",{precision:3,advances},"MXN",withLinks);
+		const rows=[...html.matchAll(/<tr data-index="\d+">([\s\S]*?)<\/tr>/g)].map(match=>match[1]);
+		for (const index of [0,4]) assert.doesNotMatch(rows[index],/Refunded|Cancelled/);
+		assert.match(rows[1],/Partially Refunded/);
+		assert.match(rows[1],/Refunded Amount[\s\S]*34\.875/);
+		assert.match(rows[1],/data-label="Allocated"[\s\S]*?>25\.125</);
+		assert.match(rows[2],/>Refunded</);assert.match(rows[2],/Refunded Amount[\s\S]*70\.000/);
+		assert.match(rows[3],/>Cancelled</);assert.match(rows[3],/Cancelled Amount[\s\S]*80\.000/);
+		assert.match(rows[3],/data-label="Allocated"[\s\S]*?>12\.375</);
+		assert.doesNotMatch(rows[3],/Refunded Amount/);
+		assert.equal(rows[1].includes("/desk/payment-entry/PE-PART"),withLinks);
+	}
+});
+
 test("non-cash shipment activity links both documents without adding the movements to a cash total", () => {
 	const {ui}=fixture();
 	const rows=[{doctype:"Delivery Note",name:"DN-1",date:"2026-12-07",description:"Shipment",amount:50,is_cash_movement:false},

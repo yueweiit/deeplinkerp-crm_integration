@@ -802,6 +802,11 @@ Credit Note,Nota de crédito,Customer Account Statement
 Shipment,Entrega de mercancía,Customer Account Statement
 Shipment Return,Devolución de mercancía,Customer Account Statement
 Advance Applied,Aplicación de anticipo,Customer Account Statement
+Refunded,Reembolsado,Customer Account Statement
+Partially Refunded,Reembolsado parcialmente,Customer Account Statement
+Cancelled,Cancelado,Customer Account Statement
+Refunded Amount,Importe reembolsado,Customer Account Statement
+Cancelled Amount,Importe cancelado,Customer Account Statement
 Shipment Amount,Importe de esta entrega,Customer Shipment Review
 另一笔发货核款正在更新收款或订单，请刷新后重试。,Otra revisión de entrega está actualizando el cobro o el pedido. Actualice la página y vuelva a intentarlo.
 收款账户与订单币种不一致，请先在原生单据确认。,La moneda de la cuenta de cobro difiere de la del pedido. Revise el documento de origen.

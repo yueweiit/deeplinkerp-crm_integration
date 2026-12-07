@@ -56,7 +56,8 @@
 .cs-more[open] button { display: block; width: 100%; text-align: start; }
 .cs-empty, .cs-notice { margin: 12px 0; padding: 12px 9px; background: var(--cs-soft); border-radius: var(--border-radius, 5px); }
 .cs-empty, .cs-note, .cs-pagination, .cs-identity { color: var(--cs-muted); }
-.cs-unavailable, .cs-movement-type, .cs-application small { display: block; margin-top: 2px; color: var(--cs-muted); }
+.cs-unavailable, .cs-movement-type, .cs-application small, .cs-advance-detail { display: block; margin-top: 2px; color: var(--cs-muted); }
+.cs-advance-detail b { white-space: nowrap; font-weight: 600; }
 .cs-application + .cs-application { margin-top: 5px; }
 .cs-pagination { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .cs-pagination button + button { margin-inline-start: 5px; }
