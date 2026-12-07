@@ -21,7 +21,7 @@ class TestStatementContract(TestCase):
 		order = dict(type="Link", link_type="DocType", link_to="Sales Order", label="Sales Order")
 		filtered = dict(order, filters='{"status":"On Hold"}', label="Orders on hold")
 		page = dict(type="Link", link_type="Page", link_to="customer-statements")
-		shortcut = dict(page, route="customer-statements?status=Issued", label="Issued", hidden=1)
+		shortcut = dict(page, route="balance/Company/Customer/MXN", label="Issued", hidden=1)
 		named = dict(page, key="team-overview", label="Team overview")
 		rows = [filtered, shortcut, order, named]
 		result = _statement_sidebar_items(rows, site_layer=True)
@@ -250,7 +250,7 @@ class TestStatementLifecycle(IntegrationTestCase):
 					link_type="Page",
 					link_to="customer-statements",
 					label="Sales Invoice",
-					route="customer-statements?status=Issued",
+					route="balance/Company/Customer/MXN",
 					hidden=1,
 					added=1,
 				),
