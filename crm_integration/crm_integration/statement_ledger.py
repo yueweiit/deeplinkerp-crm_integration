@@ -246,6 +246,7 @@ def _financial_rows(
 	journal_lines=(),
 	schedules=(),
 	invoice_orders=None,
+	order_funding=None,
 	precision_for=lambda _currency: 2,
 ):
 	"""Mirror PLE against-voucher semantics while preserving invoice currency and separately reserved advances."""
@@ -336,7 +337,21 @@ def _financial_rows(
 	for (payment_name, order_name), held in order_reserved.items():
 		key = (payment_name, order_name)
 		later = max(ZERO, later_uses[key] - native_deferred[key])
-		reserved[PE, payment_name] += held - min(max(ZERO, held), later)
+		effective = held - min(max(ZERO, held), later)
+		reserved[PE, payment_name] += effective
+		if order_funding is not None:
+			doc = sources[PE, payment_name]
+			currency = (
+				doc.paid_from_account_currency
+				if doc.payment_type == "Receive"
+				else doc.paid_to_account_currency
+			)
+			order_funding.add(
+				order_name,
+				currency,
+				(PE, payment_name),
+				effective if doc.payment_type == "Receive" else -abs(effective),
+			)
 	for row in journal_lines:
 		if row.is_advance != "Yes":
 			continue
@@ -355,6 +370,8 @@ def _financial_rows(
 		)
 		if order_name and getdate(sources[SO, order_name].transaction_date) <= cutoff:
 			reserved[key, row.account_currency] += amount
+			if order_funding is not None:
+				order_funding.add(order_name, row.account_currency, key, amount)
 		if (
 			not row.reference_type
 			or row.reference_type == SO
@@ -364,6 +381,8 @@ def _financial_rows(
 			open_journal_advances[key, row.account_currency] += amount
 		journal_advances[key, row.account_currency] += amount
 
+	if order_funding is not None:
+		order_funding.limit_to_posted_cash(balances)
 	terms_by_invoice = defaultdict(list)
 	for term in schedules:
 		terms_by_invoice[term.parent].append(term)
@@ -471,75 +490,144 @@ def _financial_rows(
 	return rows
 
 
-def _unbilled_rows(
-	notes, delivery_items, invoices, invoice_items, visible_orders, precision_for=lambda _currency: 2
-):
-	"""Price unbilled stock quantities at the originating delivery's net document rate.
-
-	Use the direct DN line, an invoice-first delivery, or native SO-line FIFO, in
-	that order. A document-level customer/item match is not a billing reference.
-	"""
+def _delivery_billing(notes, delivery_items, invoices, invoice_items, *, uncertain=None):
+	"""Match quantities once by direct DN line, invoice-first link, then native SO-line FIFO."""
 	items = {row.name: row for row in delivery_items}
 	invoice_lines = {row.name: row for row in invoice_items}
-	returned, billed, invoice_qty, order_pool = (defaultdict(Decimal) for _ in range(4))
+	returned, invoice_qty = defaultdict(Decimal), defaultdict(Decimal)
+	billed = defaultdict(lambda: defaultdict(Decimal))
+	credit_quantities = defaultdict(list)
 	outbound = []
 	for row in delivery_items:
 		if notes[row.parent].is_return:
 			if row.dn_detail in items:
 				returned[row.dn_detail] -= _number(row.stock_qty)
 			elif notes[row.parent].return_against in notes:
-				_incomplete()  # A linked return without its item reference cannot be safely apportioned.
+				_incomplete()
 		else:
 			outbound.append(row)
+	by_original = defaultdict(list)
 	for row in invoice_items:
+		if not invoices[row.parent].is_return and row.so_detail:
+			by_original[row.parent, row.so_detail].append(row)
+
+	for row in sorted(invoice_items, key=lambda r: bool(invoices[r.parent].is_return)):
 		doc = invoices[row.parent]
 		if doc.is_return and not doc.update_billed_amount_in_delivery_note:
 			continue
 		original = invoice_lines.get(row.sales_invoice_item, row) if doc.is_return else row
+		if doc.is_return and original is row and not row.dn_detail and doc.return_against and row.so_detail:
+			candidates = by_original[doc.return_against, row.so_detail]
+			if len(candidates) == 1:
+				original = candidates[0]
+			elif candidates:
+				# A credit can carry only the original invoice and SO line. Several source rows may
+				# cover different DNs at different prices. Never choose one of those DNs by name.
+				sources = [(c, billed[c.dn_detail] if c.dn_detail else invoice_qty) for c in candidates]
+				remaining = -_number(row.stock_qty)
+				locations = {c.dn_detail for c in candidates}
+				if len(locations) > 1 and remaining < sum(max(ZERO, pool[c.name]) for c, pool in sources):
+					if uncertain is None:
+						_incomplete()
+					uncertain.add(doc.currency)
+					uncertain.update(
+						notes[r.parent].currency for r in outbound if r.so_detail == row.so_detail
+					)
+					continue
+				for candidate, pool in sources:
+					undo = min(remaining, max(ZERO, pool[candidate.name]))
+					pool[candidate.name] -= undo
+					remaining -= undo
+				continue
 		dn_line = row.dn_detail or original.dn_detail
 		if dn_line in items:
 			if notes[items[dn_line].parent].is_return:
 				dn_line = items[dn_line].dn_detail
 			if dn_line:
-				billed[dn_line] += _number(row.stock_qty)
+				if doc.is_return and original is row:
+					credit_quantities[dn_line].append((doc.return_against, -_number(row.stock_qty)))
+				else:
+					billed[dn_line][original.name] += _number(row.stock_qty)
 				if doc.is_return and doc.update_stock and row.dn_detail == dn_line:
 					returned[dn_line] -= _number(row.stock_qty)
 		elif not doc.update_stock and not dn_line:
 			invoice_qty[original.name] += _number(row.stock_qty)
-			if original.so_detail:
-				order_pool[original.so_detail] += _number(row.stock_qty)
 
-	outbound.sort(
-		key=lambda row: (
-			notes[row.parent].posting_date,
-			str(notes[row.parent].posting_time or ""),
-			row.parent,
-			row.idx or 0,
-		)
-	)
+	# Older credits can link only to a DN row. Undo billing on that row before matching order-wide invoices.
+	for dn_line, returns in credit_quantities.items():
+		for original_invoice, quantity in returns:
+			for key in billed[dn_line]:
+				if original_invoice and invoice_lines[key].parent != original_invoice:
+					continue
+				undo = min(quantity, max(ZERO, billed[dn_line][key]))
+				billed[dn_line][key] -= undo
+				quantity -= undo
+				if not quantity:
+					break
+
+	def delivery_key(row):
+		note = notes[row.parent]
+		return note.posting_date, str(note.posting_time or ""), row.parent, row.idx or 0
+
+	outbound.sort(key=delivery_key)
+	pending = {r.name: max(ZERO, _number(r.stock_qty) - returned[r.name]) for r in outbound}
+	allocations = defaultdict(dict)
+	for row in outbound:
+		for inv_item, qty in billed[row.name].items():
+			used = min(pending[row.name], max(ZERO, qty))
+			allocations[row.name][inv_item] = used
+			pending[row.name] -= used
+
+	def match(row, inv_item):
+		used = min(pending[row.name], max(ZERO, invoice_qty[inv_item]))
+		if used:
+			allocations[row.name][inv_item] = allocations[row.name].get(inv_item, ZERO) + used
+			pending[row.name] -= used
+			invoice_qty[inv_item] -= used
+
 	for row in outbound:
 		if row.si_detail in invoice_qty:
-			used = min(
-				max(invoice_qty[row.si_detail], ZERO), max(_number(row.stock_qty) - returned[row.name], ZERO)
-			)
-			billed[row.name] += used
-			invoice_qty[row.si_detail] -= used
-			order_item = invoice_lines[row.si_detail].so_detail
-			if order_item:
-				order_pool[order_item] -= used
-
-	amounts = defaultdict(Decimal)
+			match(row, row.si_detail)
+	by_order_line = defaultdict(list)
+	for key in sorted(
+		invoice_qty,
+		key=lambda k: (
+			invoices[invoice_lines[k].parent].posting_date,
+			invoice_lines[k].parent,
+			invoice_lines[k].idx or 0,
+			k,
+		),
+	):
+		if invoice_qty[key] > 0 and invoice_lines[key].so_detail:
+			by_order_line[invoice_lines[key].so_detail].append(key)
 	for row in outbound:
+		for key in by_order_line.get(row.so_detail, ()):
+			if not pending[row.name]:
+				break
+			match(row, key)
+	return [(r, pending[r.name], allocations[r.name]) for r in outbound]
+
+
+def _unbilled_rows(
+	notes,
+	delivery_items,
+	invoices,
+	invoice_items,
+	visible_orders,
+	precision_for=lambda _currency: 2,
+	*,
+	matches=None,
+):
+	"""Preserve the statement's net unbilled subtotal and its original document links."""
+	amounts = defaultdict(Decimal)
+	if matches is None:
+		matches = _delivery_billing(notes, delivery_items, invoices, invoice_items)
+	for row, pending, _billed in matches:
 		qty = _number(row.stock_qty)
 		if not qty:
 			if _number(row.net_amount):
 				_incomplete()
 			continue
-		pending = max(ZERO, qty - returned[row.name] - max(ZERO, billed[row.name]))
-		if row.so_detail and pending:
-			used = min(pending, max(ZERO, order_pool[row.so_detail]))
-			order_pool[row.so_detail] -= used
-			pending -= used
 		order = row.against_sales_order if row.against_sales_order in visible_orders else ""
 		amounts[row.parent, order] += _number(row.net_amount) * pending / qty
 	by_currency = defaultdict(list)
@@ -560,6 +648,7 @@ INVOICE_FIELDS = (
 	"currency",
 	"conversion_rate",
 	"party_account_currency",
+	"disable_rounded_total",
 	"grand_total",
 	"rounded_total",
 	"rounding_adjustment",
@@ -919,6 +1008,8 @@ def _book(company, customer, cutoff):
 			"currency",
 			"is_return",
 			"return_against",
+			"conversion_rate",
+			"disable_rounded_total",
 			"grand_total",
 			"rounding_adjustment",
 			"rounded_total",
@@ -947,29 +1038,69 @@ def _book(company, customer, cutoff):
 		[doc.name for doc in invoices],
 		"items",
 		"Sales Invoice Item",
-		["name", "parent", "stock_qty", "dn_detail", "so_detail", "sales_order", "sales_invoice_item"],
+		[
+			"name",
+			"parent",
+			"idx",
+			"stock_qty",
+			"net_amount",
+			"dn_detail",
+			"so_detail",
+			"sales_order",
+			"sales_invoice_item",
+		],
 	)
 	links = defaultdict(set)
 	for row in invoice_items:
 		if row.sales_order in visible_orders:
 			links[row.parent].add(row.sales_order)
+	from crm_integration.crm_integration.statement_actual_due import OrderFunding, actual_due
+
 	precision = _precision()
+	funding = OrderFunding()
 	financial = _financial_rows(
 		**finance,
+		order_funding=funding,
 		invoice_orders={name: sorted(names) for name, names in links.items()},
 		precision_for=precision,
 	)
 	_add_shipment_history(
 		financial, company, customer, cutoff, notes, visible_orders, precision, finance["advance_uses"]
 	)
+	note_map = {doc.name: doc for doc in notes}
+	invoice_map = {doc.name: doc for doc in invoices}
+	uncertain_billing = set()
+	matched = _delivery_billing(
+		note_map, delivery_items, invoice_map, invoice_items, uncertain=uncertain_billing
+	)
 	deliveries = _unbilled_rows(
-		{doc.name: doc for doc in notes},
+		note_map,
 		delivery_items,
-		{doc.name: doc for doc in invoices},
+		invoice_map,
 		invoice_items,
 		visible_orders,
 		precision_for=precision,
+		matches=matched,
 	)
+	for denomination, amount in actual_due(
+		company,
+		customer,
+		finance,
+		financial,
+		funding,
+		orders,
+		note_map,
+		delivery_items,
+		invoice_map,
+		invoice_items,
+		matched,
+		precision,
+	).items():
+		financial[denomination]["actual_due"] = amount
+	for denomination in uncertain_billing:
+		financial[denomination]["actual_due"] = None
+		financial[denomination]["unbilled_unavailable"] = True
+		deliveries.pop(denomination, None)
 	order_history = defaultdict(list)
 	for doc in sorted(orders, key=lambda row: (row.transaction_date, row.name), reverse=True):
 		order_history[doc.currency].append(
@@ -1002,9 +1133,10 @@ def _statement(company, customer, currency, start, end, book):
 		from_date=start,
 		to_date=end,
 		totals=dict(
+			actual_due=data.get("actual_due", 0.0),
 			outstanding=total(receivables, "outstanding"),
 			overdue=float(data["overdue"]),
-			unbilled=total(open_deliveries, "amount"),
+			unbilled=None if data.get("unbilled_unavailable") else total(open_deliveries, "amount"),
 			advance=total(advances, "available"),
 		),
 		receivables=receivables,
@@ -1091,6 +1223,7 @@ def get_customer_balances(company, customer=None, currency=None, start=0, page_l
 				pairs.add((row[party], row[denomination]))
 	page = sorted(pair for pair in pairs if pair[0] in names)[start : start + page_length + 1]
 	rows, books = [], {}
+	precision_for = _precision()
 	hidden = set()
 	for party, denomination in page[:page_length]:
 		if party in hidden:
@@ -1111,8 +1244,17 @@ def get_customer_balances(company, customer=None, currency=None, start=0, page_l
 				frappe.flags.mute_messages = mute_before
 		row = dict(customer=party, customer_name=names[party], currency=denomination)
 		if books[party] is None:
-			row.update(unavailable=True, outstanding=None, overdue=None, unbilled=None, advance=None)
+			row.update(
+				unavailable=True,
+				precision=precision_for(denomination),
+				actual_due=None,
+				outstanding=None,
+				overdue=None,
+				unbilled=None,
+				advance=None,
+			)
 		else:
-			row.update(_statement(company, party, denomination, cutoff, cutoff, books[party])["totals"])
+			statement = _statement(company, party, denomination, cutoff, cutoff, books[party])
+			row.update(statement["totals"], precision=statement["precision"])
 		rows.append(row)
 	return dict(rows=rows, has_more=len(page) > page_length, next_start=start + min(len(page), page_length))
