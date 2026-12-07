@@ -1,0 +1,24 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Shipment Release Permission",
+ "module": "Crm Integration",
+ "engine": "InnoDB",
+ "field_order": [
+  "description"
+ ],
+ "fields": [
+  {
+   "fieldname": "description",
+   "fieldtype": "HTML",
+   "label": "Authorization",
+   "options": "Grant Read to authorize shipment financial review and release. Applying a receipt also requires its native Payment Entry permissions."
+  }
+ ],
+ "permissions": [
+  {
+   "role": "Accounts Manager",
+   "read": 1
+  }
+ ],
+ "issingle": 1
+}

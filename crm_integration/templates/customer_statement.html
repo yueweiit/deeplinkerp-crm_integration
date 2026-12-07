@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="{{ lang|e }}">
+<head>
+<meta charset="utf-8">
+<style>
+@page { size: A4; margin: 16mm; }
+body { color:#202b38; font-family:"Noto Sans CJK SC","DejaVu Sans",sans-serif; font-size:10pt; }
+header { border-bottom:2px solid #2e6289; padding-bottom:10px; }
+h1 { margin:4px 0; font-size:20pt; } h2 { margin:18px 0 5px; font-size:12pt; }
+p { margin:4px 0; } table { width:100%; border-collapse:collapse; }
+thead { display:table-header-group; } tr { page-break-inside:avoid; }
+th,td { padding:5px 6px; border-bottom:1px solid #dce2e9; text-align:left; }
+th { background:#eef3f8; } .num { text-align:right; white-space:nowrap; } .meta { color:#405469; }
+</style>
+</head>
+<body>
+<header>
+<p>{{ statement.company|e }}</p>
+<h1>{{ t("Customer Statement")|e }}</h1>
+<p>{{ statement.customer|e }} · {{ statement.name|e }}</p>
+<p class="meta">{{ statement.from_date|e }} — {{ statement.to_date|e }} · {{ statement.currency|e }}</p>
+</header>
+<table><thead><tr>
+{% for label in ("Outstanding Receivables","Overdue Receivables","Delivered and Unbilled","Available Advances") %}<th class="num">{{ t(label)|e }}</th>{% endfor %}
+</tr></thead><tbody><tr>
+{% for key in ("outstanding","overdue","unbilled","advance") %}<td class="num">{{ money(data.totals[key]) }}</td>{% endfor %}
+</tr></tbody></table>
+{% for source,title,columns in (
+  ("receivables","Receivables",(("name","Document",false),("order","Sales Order",false),("due_date","Due Date",false),("amount","Amount",true),("settled","Settled Amount",true),("outstanding","Outstanding Amount",true))),
+  ("deliveries","Delivered and Unbilled",(("name","Delivery Note",false),("order","Sales Order",false),("date","Date",false),("amount","Amount",true))),
+  ("advances","Available Advances",(("name","Document",false),("date","Date",false),("amount","Amount",true),("allocated","Allocated Amount",true),("available","Available Amount",true)))
+) %}
+<h2>{{ t(title)|e }}</h2>
+<table>
+<thead><tr>{% for key,label,numeric in columns %}<th{% if numeric %} class="num"{% endif %}>{{ t(label)|e }}</th>{% endfor %}</tr></thead>
+<tbody>
+{% for row in data[source] %}<tr>
+{% for key,label,numeric in columns %}<td{% if numeric %} class="num"{% endif %}>{{ (money(row.get(key)) if numeric else (row.get(key) or "—"))|e }}</td>{% endfor %}
+</tr>{% else %}<tr><td colspan="{{ columns|length }}">{{ t("No entries")|e }}</td></tr>{% endfor %}
+</tbody>
+</table>
+{% endfor %}
+</body></html>

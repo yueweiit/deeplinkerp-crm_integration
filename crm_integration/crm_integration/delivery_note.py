@@ -115,9 +115,17 @@ def create_and_submit_delivery_note_from_crm(payload):
 						frappe.throw("\n".join(plan["blockers"]))
 					try:
 						repost_started_at = now()
-						release_sales_order_for_crm_shipment(sales_order, legacy_release=not is_strict_crm_shipment(payload))
 						persist_crm_order_item_mappings(allocations)
 						delivery_note, _replay = get_or_create_crm_delivery_note(sales_order, payload, allocations)
+						# Committed CRM receipts already returned before here. Every new event, including
+						# dated historical imports, needs an independently approved shipment.
+						if delivery_note.docstatus == 0:
+							pending = pending_shipment_finance(delivery_note, sales_order, payload[CRM_SHIPMENT_FIELD])
+							if pending:
+								update_crm_log(crm_log, status="Pending", reference_doctype="Delivery Note",
+									reference_name=delivery_note.name, response_payload=pending)
+								return pending
+						release_sales_order_for_crm_shipment(sales_order, legacy_release=not is_strict_crm_shipment(payload))
 						supplement = make_crm_stock_supplement(sales_order, payload, plan, delivery_note.name) if payload.get("allow_stock_supplement") else None
 						if supplement:
 							delivery_note.set("custom_crm_stock_supplement", supplement.name)
@@ -648,7 +656,7 @@ def build_crm_stock_plan(sales_order, payload, allocations, *, for_update=False)
 	base_currency = frappe.get_cached_value("Company", sales_order.company, "default_currency")
 	posting_date = payload.get("posting_date") or nowdate()
 	posting_time = payload.get("posting_time") or nowtime()
-	if is_strict_crm_shipment(payload) and sales_order.get("custom_process_status") not in (DELIVERABLE, PARTIALLY_DELIVERED):
+	if is_strict_crm_shipment(payload) and sales_order.get("custom_process_status") not in DRAFT_ALLOWED_STATUSES:
 		blockers.append(_("当前待生产、待尾款或其他流程状态，尚未满足出库条件：{0}。").format(sales_order.get("custom_process_status") or ""))
 	if sales_order.get("status") in ("Closed", "Cancelled", "Stopped", "On Hold"):
 		blockers.append(_("销售订单已关闭、取消或暂停。"))
@@ -1055,6 +1063,17 @@ def is_strict_crm_shipment(payload):
 		for row in items if isinstance(row, dict))
 
 
+def pending_shipment_finance(delivery_note, sales_order, shipment_no):
+	from crm_integration.crm_integration.shipment_statement import _check_match, _facts
+	_check_match(delivery_note, sales_order)
+	if _facts(delivery_note, sales_order, lock=True).released:
+		return None
+	return dict(status="pending_finance", blocker_code="ERP_SHIPMENT_FINANCE_REVIEW_REQUIRED",
+		message=_("销售出库草稿待本批财务放行。财务确认后请重新预览并重试本事件。"),
+		name=delivery_note.name, crm_shipment_no=shipment_no, sales_order=sales_order.name,
+		docstatus=0, can_execute=False, stock_updated=False, supplement_ids=[])
+
+
 def release_sales_order_for_crm_shipment(sales_order, legacy_release=False):
 	process_status = sales_order.get("custom_process_status")
 	if legacy_release and process_status in (PENDING_PRODUCTION, PENDING_FINAL_PAYMENT):
@@ -1201,8 +1220,12 @@ def lock_sales_order_for_crm_shipment(sales_order_name):
 	)
 
 
+def is_pure_sales_return(doc):
+	return bool(doc.get("is_return") and not any(flt(row.get("qty")) > 0 for row in doc.get("items", [])))
+
+
 def validate_sales_order_process_status(doc, method=None):
-	if not is_crm_integration_enabled(doc.get("company")):
+	if is_pure_sales_return(doc) or not is_crm_integration_enabled(doc.get("company")):
 		return
 
 	validate_linked_sales_orders_in_statuses(
@@ -1213,12 +1236,15 @@ def validate_sales_order_process_status(doc, method=None):
 
 
 def validate_sales_order_deliverable_before_submit(doc, method=None):
-	if not is_crm_integration_enabled(doc.get("company")):
+	from crm_integration.crm_integration.shipment_statement import validate_shipment_submission
+
+	if is_pure_sales_return(doc):
 		return
-
-	preserve_crm_delivery_note_sales_order_pricing(doc)
-
-	if is_delivery_note_marked_ready_to_deliver(doc):
+	crm_enabled = is_crm_integration_enabled(doc.get("company"))
+	if crm_enabled:
+		preserve_crm_delivery_note_sales_order_pricing(doc)
+	validate_shipment_submission(doc)
+	if not crm_enabled or is_delivery_note_marked_ready_to_deliver(doc):
 		return
 
 	validate_linked_sales_orders_in_statuses(
@@ -1255,6 +1281,8 @@ def set_pending_final_payment_before_insert(doc, method=None):
 
 
 def rollback_pending_final_payment_on_trash(doc, method=None):
+	from crm_integration.crm_integration.shipment_statement import invalidate_shipment_reviews
+	invalidate_shipment_reviews(doc)
 	if not is_crm_integration_enabled(doc.get("company")):
 		return
 
@@ -1277,6 +1305,8 @@ def mark_sales_orders_completed_on_submit(doc, method=None):
 
 
 def update_sales_orders_delivery_process_status_on_cancel(doc, method=None):
+	from crm_integration.crm_integration.shipment_statement import invalidate_shipment_reviews
+	invalidate_shipment_reviews(doc)
 	update_sales_orders_delivery_process_status(doc)
 
 

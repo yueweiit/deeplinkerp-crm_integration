@@ -1,0 +1,16 @@
+{
+ "doctype": "Page",
+ "name": "customer-statements",
+ "page_name": "customer-statements",
+ "title": "Customer Statements",
+ "module": "Crm Integration",
+ "standard": "Yes",
+ "system_page": 0,
+ "roles": [
+  {"role": "Sales User"},
+  {"role": "Sales Manager"},
+  {"role": "Accounts User"},
+  {"role": "Accounts Manager"},
+  {"role": "System Manager"}
+ ]
+}

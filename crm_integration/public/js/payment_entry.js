@@ -1,4 +1,7 @@
 frappe.ui.form.on("Payment Entry", {
+	party_type(frm) {
+		return crm_integration.customer_statements.applyReceiptParty(frm);
+	},
 	refresh: function(frm) {
 		add_return_to_sales_order_button(frm);
 		add_save_and_submit_button(frm);
