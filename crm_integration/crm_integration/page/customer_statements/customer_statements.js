@@ -72,17 +72,20 @@
 				return;
 			}
 			const tab = route === "balances" ? "balances" : "statements";
-			const changingContext =
-				tab === "balances" &&
-				company &&
-				(company !== this.filters.company || (customer || "") !== this.filters.customer);
-			if (this.tab !== tab || changingContext) this.resetPagination();
+			let selectedCompany = this.filters.company;
+			if (!route) selectedCompany = api.defaultCompany() || selectedCompany;
+			else if (company && ["balances", "statements", "company"].includes(route))
+				selectedCompany = company === "~" ? api.defaultCompany() : company;
+			if (
+				this.tab !== tab ||
+				this.filters.company !== selectedCompany ||
+				(route === "balances" && this.filters.customer !== (customer || ""))
+			)
+				this.resetPagination();
 			this.tab = tab;
-			if (route === "balances" && company) {
-				this.filters.company = company === "~" ? api.defaultCompany() : company;
-				this.filters.customer = customer || "";
-			}
-			this.showList();
+			this.filters.company = selectedCompany;
+			if (route === "balances") this.filters.customer = customer || "";
+			this.showList(!route || route === "company");
 			if (route === "statement" && company) this.openDocument(company);
 		}
 		setHeading(title, action) {
@@ -90,7 +93,7 @@
 			this.page.clear_primary_action();
 			if (action) this.page.set_primary_action(...action);
 		}
-		showList() {
+		showList(chooseDefault = false) {
 			this.setHeading(
 				__("Customer Statements"),
 				frappe.model.can_create(api.doctype)
@@ -104,7 +107,7 @@
 				${tabButton("balances", __("Customer Balances"), this.tab === "balances", "list-tab")}</nav>
 				<div class="cs-filters"></div><div class="cs-list-results" aria-live="polite"></div><div class="cs-pagination"></div>`;
 			this.renderFilters();
-			this.loadList();
+			this.loadList(chooseDefault);
 		}
 		control(parent, fieldtype, fieldname, title, options) {
 			const host = document.createElement("div");
@@ -128,7 +131,17 @@
 						if (value === this.filters[fieldname]) return;
 						this.filters[fieldname] = value;
 						this.resetPagination();
-						this.loadList();
+						if (fieldname === "company" && value && frappe.get_route()[2] !== value) {
+							this.listSequence++;
+							if (this.tab === "balances")
+								return api.openBalances(value, this.filters.customer);
+							return frappe.set_route(
+								"customer-statements",
+								this.hasStatementFilters() ? "statements" : "company",
+								value
+							);
+						}
+						this.loadList(fieldname === "company" && this.tab === "statements");
 					},
 				},
 			});
@@ -236,9 +249,19 @@
 				${retry ? btn("refresh-list", __("Retry")) : ""}</div>`;
 			this.root.querySelector(".cs-pagination").replaceChildren();
 		}
-		async loadList() {
+		async loadList(chooseDefault = false) {
 			const seq = ++this.listSequence;
 			const args = this.filterValues();
+			const landing = this.landingBalances;
+			this.landingBalances = null;
+			if (
+				landing &&
+				this.tab === "balances" &&
+				!this.start &&
+				!args.customer &&
+				landing.company === args.company
+			)
+				return this.renderRows(landing.result);
 			if (!args.company) return this.listStatus(__("Select a company to view its records."));
 			if (args.from_date && args.to_date && args.to_date < args.from_date)
 				return this.listStatus(__("End date must be on or after start date."));
@@ -249,23 +272,55 @@
 					this.tab === "statements" ? "list_statements" : "get_customer_balances",
 					{ ...args, start: this.start, page_length: pageLength }
 				);
-				if (seq === this.listSequence) this.renderRows(result || {});
+				if (seq !== this.listSequence) return;
+				if (
+					chooseDefault &&
+					this.emptyCompanyArchive(result) &&
+					frappe.model.can_read(api.doctype) &&
+					right(result, "read")
+				) {
+					const balances = await call(ledgerModule, "get_customer_balances", {
+						company: args.company,
+						start: 0,
+						page_length: pageLength,
+					}).catch(() => null);
+					if (seq !== this.listSequence) return;
+					if (Array.isArray(balances?.rows)) {
+						this.landingBalances = { company: args.company, result: balances };
+						// Frappe updates browser history synchronously and settles its route promise later.
+						frappe.route_flags.replace_route = true;
+						try {
+							return api.openBalances(args.company);
+						} finally {
+							delete frappe.route_flags.replace_route;
+						}
+					}
+				}
+				this.renderRows(result || {});
 			} catch {
 				if (seq === this.listSequence)
 					this.listStatus(__("Could not load records."), true);
 			}
 		}
+		hasStatementFilters() {
+			const { period, query, status } = this.filters;
+			return Boolean(query || status || (period && period !== "all"));
+		}
+		emptyCompanyArchive(result) {
+			return (
+				this.tab === "statements" &&
+				this.filters.company &&
+				!this.start &&
+				!this.hasStatementFilters() &&
+				result?.total === 0 &&
+				result.items?.length === 0
+			);
+		}
 		emptyList(result) {
-			const { company, period, query, status } = this.filters;
+			const { company } = this.filters;
 			if (this.tab === "balances")
 				return `<p class="cs-empty">${esc(__("No balances match these filters."))}</p>`;
-			if (
-				result.total !== 0 ||
-				!company ||
-				query ||
-				status ||
-				(period && period !== "all")
-			) {
+			if (!this.emptyCompanyArchive(result)) {
 				return `<p class="cs-empty">${esc(__("No statements match these filters."))}</p>`;
 			}
 			const canView =
@@ -599,9 +654,14 @@
 				case "view-balances":
 					return api.openBalances(this.filters.company);
 				case "list-tab":
+					this.listSequence++;
 					return key === "balances"
 						? api.openBalances(this.filters.company)
-						: frappe.set_route("customer-statements");
+						: frappe.set_route(
+								"customer-statements",
+								"statements",
+								this.filters.company || "~"
+						  );
 				case "previous":
 					return this.previousPage();
 				case "next":
