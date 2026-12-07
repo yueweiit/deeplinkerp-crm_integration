@@ -144,36 +144,65 @@ class TestStatementLifecycle(IntegrationTestCase):
 	def test_native_selling_sidebar_keeps_the_statement_next_to_sales_order(self):
 		from crm_integration.setup import sync_statement_sidebar
 
-		if not frappe.db.exists("Workspace Sidebar", "Selling"):
-			frappe.get_doc(
-				{
-					"doctype": "Workspace Sidebar",
-					"title": "Selling",
-					"app": "erpnext",
-					"items": [
-						{
-							"type": "Link",
-							"label": "Sales Order",
-							"link_type": "DocType",
-							"link_to": "Sales Order",
-						}
-					],
-				}
-			).insert()
+		if frappe.db.exists("DocType", "Sidebar"):
+			from frappe.desk.doctype.custom_sidebar.custom_sidebar import (
+				get_resolved_sidebar_items,
+				get_sidebar_layer,
+			)
 
-		def items():
-			return frappe.get_doc("Workspace Sidebar", "Selling").items
+			if not frappe.db.exists("Sidebar", "Selling"):
+				frappe.reload_doc("selling", "sidebar", "selling")
 
-		other = [row.name for row in items() if row.link_to != "customer-statements"]
+			def items():
+				return get_resolved_sidebar_items("Selling")
+
+			def stamp():
+				return get_sidebar_layer(layer="site", module="Selling")["modified"]
+		else:
+			if not frappe.db.exists("Workspace Sidebar", "Selling"):
+				frappe.get_doc(
+					{
+						"doctype": "Workspace Sidebar",
+						"title": "Selling",
+						"app": "erpnext",
+						"items": [
+							{
+								"type": "Link",
+								"label": "Sales Order",
+								"link_type": "DocType",
+								"link_to": "Sales Order",
+							}
+						],
+					}
+				).insert()
+
+			def items():
+				return frappe.get_doc("Workspace Sidebar", "Selling").items
+
+			def stamp():
+				return frappe.db.get_value("Workspace Sidebar", "Selling", "modified")
+
+		def other_links(rows):
+			return [
+				(r.get("link_to"), r.get("label"), r.get("child"))
+				for r in rows
+				if r.get("link_to") != "customer-statements"
+			]
+
+		before = other_links(items())
 		sync_statement_sidebar()
 		rows = items()
-		anchor = next(row for row in rows if row.link_to == "Sales Order" and not row.child)
-		target = [row for row in rows if row.link_to == "customer-statements"]
-		self.assertEqual([row.idx for row in target], [anchor.idx + 1])
-		self.assertEqual([row.name for row in rows if row.link_to != "customer-statements"], other)
-		stamp = frappe.db.get_value("Workspace Sidebar", "Selling", "modified")
+		anchor = next(
+			i for i, row in enumerate(rows) if row.get("link_to") == "Sales Order" and not row.get("child")
+		)
+		self.assertEqual(
+			[i for i, row in enumerate(rows) if row.get("link_to") == "customer-statements"], [anchor + 1]
+		)
+		self.assertFalse(rows[anchor + 1].get("child"))
+		self.assertEqual(other_links(rows), before)
+		first_stamp = stamp()
 		sync_statement_sidebar()
-		self.assertEqual(frappe.db.get_value("Workspace Sidebar", "Selling", "modified"), stamp)
+		self.assertEqual(stamp(), first_stamp)
 
 	def test_list_search_count_and_company_customer_permissions(self):
 		first, second = self.draft(), self.draft()
