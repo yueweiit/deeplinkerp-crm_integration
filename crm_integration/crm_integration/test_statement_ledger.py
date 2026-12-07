@@ -384,3 +384,170 @@ class TestStatementLedger(TestCase):
 		self.assertEqual(
 			[call.args for call in check.call_args_list], [("MX",), ("MX", "AC"), ("MX",), ("MX", "AC")]
 		)
+
+
+class TestDatedAdvanceApplications(TestCase):
+	@classmethod
+	def setUpClass(cls):
+		from crm_integration.crm_integration.test_shipment_statement import ensure_native_shipment_fixtures
+
+		ensure_native_shipment_fixtures()
+
+	def setUp(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+		from frappe.utils import add_days, nowdate
+
+		self.today = nowdate()
+		self.start = add_days(self.today, -7)
+		self.c1, self.c2 = add_days(self.today, -3), add_days(self.today, -1)
+		self.company = "_Test Company"
+		frappe.db.savepoint("statement_dated_advance")
+		self.addCleanup(lambda: frappe.db.rollback(save_point="statement_dated_advance"))
+		self.customer = (
+			frappe.get_doc(
+				dict(
+					doctype="Customer",
+					customer_name="_Test Statement Advance History",
+					customer_type="Individual",
+				)
+			)
+			.insert()
+			.name
+		)
+		self.order = (
+			frappe.get_doc(
+				dict(
+					doctype="Sales Order",
+					customer=self.customer,
+					company=self.company,
+					currency="INR",
+					transaction_date=self.start,
+					delivery_date=self.today,
+					selling_price_list="Standard Selling",
+					items=[
+						dict(item_code="_Test Item", qty=10, rate=10000, warehouse="_Test Warehouse - _TC")
+					],
+				)
+			)
+			.insert()
+			.submit()
+		)
+		self.dn = make_delivery_note(self.order.name)
+		self.dn.items[0].qty = 4
+		self.dn.insert()
+		self.pe = (
+			frappe.get_doc(
+				dict(
+					doctype="Payment Entry",
+					company=self.company,
+					payment_type="Receive",
+					party_type="Customer",
+					party=self.customer,
+					posting_date=self.start,
+					paid_from="Debtors - _TC",
+					paid_to="_Test Bank - _TC",
+					paid_amount=60000,
+					received_amount=60000,
+					reference_date=self.start,
+					reference_no="Dated advance",
+					references=[
+						dict(
+							reference_doctype="Sales Order",
+							reference_name=self.order.name,
+							allocated_amount=5000,
+						)
+					],
+				)
+			)
+			.insert()
+			.submit()
+		)
+
+	def apply(self, amount, day):
+		from crm_integration.crm_integration import shipment_statement as service
+
+		version = service.get_shipment_review(self.dn.name)["version"]
+		with patch.object(ledger, "today", return_value=day):
+			service.apply_shipment_advance(self.dn.name, self.order.name, self.pe.name, amount, version)
+
+	def row(self, cutoff):
+		data = ledger.build_statement(self.company, self.customer, "INR", self.start, cutoff)
+		return next(row for row in data["advances"] if row["name"] == self.pe.name)
+
+	def test_same_ref_keeps_legacy_allocation_and_only_dated_shipment_uses(self):
+		from frappe.utils import add_days
+
+		self.apply(15000, add_days(self.today, -2))
+		self.apply(20000, self.today)
+		self.pe.reload()
+		self.assertEqual(len(self.pe.references), 1)
+		for cutoff, allocated, available, parts in (
+			(self.c1, 5000, 55000, []),
+			(self.c2, 20000, 40000, [15000]),
+			(self.today, 40000, 20000, [15000, 20000]),
+		):
+			with self.subTest(cutoff=cutoff):
+				row = self.row(cutoff)
+				self.assertEqual((row["allocated"], row["available"]), (allocated, available))
+				self.assertEqual([item["amount"] for item in row.get("applications", [])], parts)
+
+	def test_cancelled_receipt_keeps_actual_prior_allocations_and_zero_spendable_credit(self):
+		self.apply(35000, self.today)
+		self.pe.reload().cancel()
+		row = self.row(self.today)
+		self.assertEqual((row["amount"], row["allocated"], row["available"]), (60000, 40000, 0))
+		self.assertEqual((row["status"], row["cancelled_amount"]), ("Cancelled", 60000))
+		self.assertEqual([u["amount"] for u in row["applications"]], [35000])
+
+	def refund(self, amount):
+		frappe.get_doc(
+			dict(
+				doctype="Payment Entry",
+				company=self.company,
+				posting_date=self.today,
+				payment_type="Pay",
+				party_type="Customer",
+				party=self.customer,
+				paid_from="_Test Bank - _TC",
+				paid_to="Debtors - _TC",
+				paid_amount=amount,
+				received_amount=amount,
+				reference_no="Statement order refund",
+				reference_date=self.today,
+				references=[
+					dict(
+						reference_doctype="Sales Order",
+						reference_name=self.order.name,
+						allocated_amount=amount,
+					)
+				],
+			)
+		).insert().submit()
+
+	def test_uniquely_funded_order_refund_is_separate_from_actual_applied_amount(self):
+		self.apply(35000, self.today)
+		self.refund(10000)
+		row = self.row(self.today)
+		self.assertEqual(
+			(row["amount"], row["allocated"], row["refunded"], row["available"]), (60000, 30000, 10000, 20000)
+		)
+		self.assertEqual(row["status"], "Partially Refunded")
+		self.assertEqual(row["applications"][0]["amount"], 35000)
+
+	def test_fully_allocated_then_fully_refunded_retains_both_batch_events(self):
+		from erpnext.selling.doctype.sales_order.sales_order import make_delivery_note
+
+		self.apply(35000, self.today)
+		self.dn = make_delivery_note(self.order.name)
+		self.dn.items[0].qty = 3
+		self.dn.insert()
+		self.apply(20000, self.today)
+		before = self.row(self.today)
+		self.assertEqual((before["allocated"], before["available"]), (60000, 0))
+		self.refund(30000)
+		self.refund(30000)
+		row = self.row(self.today)
+		self.assertEqual(
+			(row["allocated"], row["refunded"], row["available"], row["status"]), (0, 60000, 0, "Refunded")
+		)
+		self.assertEqual([r["amount"] for r in row["applications"]], [35000, 20000])
