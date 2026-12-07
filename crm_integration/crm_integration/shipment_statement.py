@@ -544,12 +544,16 @@ def _receipt_fields():
 	} <= readable_fields("Payment Entry Reference", "Payment Entry")
 
 
+def _can_read_receipts():
+	return frappe.has_permission("Payment Entry", "read") and _receipt_fields()
+
+
 def _receipt_cutoff(dn):
 	return min(getdate(nowdate()), getdate(dn.get("posting_date") or nowdate()))
 
 
 def _general_advances(order, financials):
-	if not frappe.has_permission("Payment Entry", "read") or not _receipt_fields():
+	if not _can_read_receipts():
 		return []
 	ledger = {r["payment_entry"]: r for r in financials["advances"] if r["currency"] == order.currency}
 	if not ledger:
@@ -589,7 +593,7 @@ def _financials(dn, order):
 
 
 def _version(state, advances, financials):
-	permission = frappe.has_permission("Payment Entry", "read") and _receipt_fields()
+	permission = _can_read_receipts()
 	visible = sorted(
 		name
 		for name in set(state.pool.free) | set(state.pool.bound)
@@ -739,7 +743,7 @@ def _public(dn, order, state):
 		reason = _("订单与客户尚无明确付款条件，请财务选择本批的放行方式。")
 	elif not reason and state.missing:
 		reason = _("本批发货前应收款尚未收足。")
-	can_read_payments = frappe.has_permission("Payment Entry", "read") and _receipt_fields()
+	can_read_payments = _can_read_receipts()
 	visible = {
 		name
 		for name in state.pool.bound

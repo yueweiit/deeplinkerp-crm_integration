@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 
 import frappe
 from frappe.utils import cint
+from frappe.utils.jinja import get_jenv, safe_render_flags
 
 
 def render_statement(doc, language=None):
@@ -25,13 +26,13 @@ def render_statement(doc, language=None):
 			return "—"
 		return f"{number:,.{precision}f}"
 
-	return frappe.render_template(
-		"templates/customer_statement.html",
-		{
-			"statement": doc,
-			"data": data,
-			"lang": lang,
-			"t": lambda s: frappe._(s, lang=lang, context="Customer Account Statement"),
-			"money": money,
-		},
-	)
+	env = get_jenv(restrict_globals=True)
+	template = env.get_template("crm_integration/templates/customer_statement.html", globals=env.globals)
+	with safe_render_flags():
+		return template.render(
+			statement=doc,
+			data=data,
+			lang=lang,
+			t=lambda s: frappe._(s, lang=lang, context="Customer Account Statement"),
+			money=money,
+		)
