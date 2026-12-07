@@ -1,3 +1,4 @@
+/* global crm_integration */
 // Sales Order production flow actions
 frappe.ui.form.on("Sales Order", {
 	onload: function(frm) {
