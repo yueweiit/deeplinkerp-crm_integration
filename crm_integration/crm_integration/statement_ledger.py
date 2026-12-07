@@ -183,6 +183,58 @@ def _bucket():
 	return {"receivables": [], "advances": [], "transactions": [], "overdue": ZERO}
 
 
+def _receipt_refunds(payment_refs, sources, cutoff):
+	"""Attribute refunds only through an explicit original receipt or a uniquely funded native target."""
+	paid, refunds, by_receipt = (
+		defaultdict(lambda: defaultdict(Decimal)),
+		defaultdict(Decimal),
+		defaultdict(Decimal),
+	)
+	for ref in payment_refs:
+		doc = sources.get((PE, ref.parent))
+		if (
+			not doc
+			or getdate(doc.posting_date) > cutoff
+			or (ref.reconcile_effect_on and getdate(ref.reconcile_effect_on) > cutoff)
+		):
+			continue
+		target = (ref.reference_doctype, ref.reference_name)
+		if target[0] == SO and target in sources and getdate(sources[target].transaction_date) > cutoff:
+			continue
+		if target[0] == SI and target in sources:
+			invoice = sources[target]
+			if getdate(invoice.posting_date) > cutoff:
+				continue
+			if invoice.is_return and invoice.return_against:
+				target = (SI, invoice.return_against)
+		amount = _number(ref.allocated_amount)
+		if doc.payment_type == "Receive" and amount > 0:
+			currency = doc.get("paid_from_account_currency")
+			paid[target, currency][ref.parent] += amount
+			if ref.advance_voucher_type == SO and ref.advance_voucher_no and target[0] != SO:
+				paid[(SO, ref.advance_voucher_no), currency][ref.parent] += amount
+		elif doc.payment_type == "Pay":
+			currency = doc.get("paid_to_account_currency")
+			if target[0] == PE:
+				by_receipt[target[1], currency] += abs(amount)
+			else:
+				refunds[target, currency] += abs(amount)
+	for key, value in refunds.items():
+		receipts = paid[key]
+		if len(receipts) == 1:
+			name, original = next(iter(receipts.items()))
+			by_receipt[name, key[1]] += min(value, original)
+	return by_receipt
+
+
+def _mark_refunds(row, refunded, precision):
+	refunded = flt(min(max(ZERO, _number(row["amount"]) - _number(row["available"])), refunded), precision)
+	if refunded:
+		row["refunded"] = refunded
+		row["allocated"] = flt(max(0, row["amount"] - row["available"] - refunded), precision)
+		row["status"] = "Refunded" if refunded == row["amount"] else "Partially Refunded"
+
+
 def _financial_rows(
 	entries,
 	sources,
@@ -190,6 +242,7 @@ def _financial_rows(
 	cutoff,
 	*,
 	payment_refs=(),
+	advance_uses=(),
 	journal_lines=(),
 	schedules=(),
 	invoice_orders=None,
@@ -238,8 +291,11 @@ def _financial_rows(
 
 	reserved, journal_advances, open_journal_advances = (defaultdict(Decimal) for _ in range(3))
 	paid_terms = defaultdict(lambda: defaultdict(Decimal))
+	order_reserved, native_deferred, later_uses = (defaultdict(Decimal) for _ in range(3))
+	for use in advance_uses:
+		if getdate(use.posting_date) > cutoff:
+			later_uses[use.payment_entry, use.sales_order] += _number(use.amount)
 	for ref in payment_refs:
-		payment = (PE, ref.parent)
 		amount = _number(ref.allocated_amount)
 		invoice_name = ref.reference_name
 		if (
@@ -247,6 +303,7 @@ def _financial_rows(
 			and ref.reconcile_effect_on
 			and getdate(ref.reconcile_effect_on) > cutoff
 		):
+			native_deferred[ref.parent, ref.reference_name] += amount
 			continue
 		future = ref.reference_doctype == SI and (
 			getdate(sources[SI, invoice_name].posting_date) > cutoff
@@ -260,7 +317,7 @@ def _financial_rows(
 			else None
 		)
 		if order_name and getdate(sources[SO, order_name].transaction_date) <= cutoff:
-			reserved[payment] += amount
+			order_reserved[ref.parent, order_name] += amount
 		if ref.reference_doctype == SI and ref.payment_term and not future:
 			invoice = sources[SI, invoice_name]
 			applied = min(max(paid_on_invoice[ref.parent, invoice_name], ZERO), max(amount, ZERO))
@@ -274,6 +331,12 @@ def _financial_rows(
 						_incomplete()
 					applied /= _number(invoice.conversion_rate)
 				paid_terms[invoice_name][ref.payment_term] += applied
+	# ERPNext merges repeated general-advance allocations into one SO reference. A native
+	# undated reference includes later actions; leave unaudited native allocations in place.
+	for (payment_name, order_name), held in order_reserved.items():
+		key = (payment_name, order_name)
+		later = max(ZERO, later_uses[key] - native_deferred[key])
+		reserved[PE, payment_name] += held - min(max(ZERO, held), later)
 	for row in journal_lines:
 		if row.is_advance != "Yes":
 			continue
@@ -362,6 +425,37 @@ def _financial_rows(
 			)
 			if due and getdate(due) < cutoff and outstanding > 0:
 				rows[currency]["overdue"] += _number(outstanding)
+	refunds = _receipt_refunds(payment_refs, sources, cutoff)
+	known_advances = {use.payment_entry for use in advance_uses if getdate(use.posting_date) <= cutoff} | {
+		r.parent for r in payment_refs if r.reference_doctype == SO or r.advance_voucher_type == SO
+	}
+	advance_rows = {
+		(row["name"], cur): row
+		for cur, bucket in rows.items()
+		for row in bucket["advances"]
+		if row["doctype"] == PE
+	}
+	for (name, currency), refunded in refunds.items():
+		if not currency or not refunded or (PE, name) not in sources:
+			continue
+		visible = advance_rows.get((name, currency))
+		if visible is None:
+			# A normal invoice-only payment and its credit note are not a general advance.
+			if name not in known_advances and own[(PE, name), currency] >= 0:
+				continue
+			amount = flt(-gross[(PE, name), currency], precision_for(currency))
+			if amount <= 0:
+				continue
+			visible = dict(
+				doctype=PE,
+				name=name,
+				date=getdate(sources[PE, name].posting_date).isoformat(),
+				amount=amount,
+				allocated=amount,
+				available=0,
+			)
+			rows[currency]["advances"].append(visible)
+		_mark_refunds(visible, refunded, precision_for(currency))
 	for (currency, posting_date, origin, kind), value in sorted(movement.items()):
 		amount = flt(value, precision_for(currency))
 		if amount:
@@ -493,7 +587,7 @@ PLE_FIELDS = (
 VOUCHER_FIELDS = {
 	SI: INVOICE_FIELDS,
 	SO: ("name", "transaction_date"),
-	PE: ("name", "posting_date", "payment_type"),
+	PE: ("name", "posting_date", "payment_type", "paid_from_account_currency", "paid_to_account_currency"),
 	JE: ("name", "posting_date", "due_date"),
 }
 
@@ -629,7 +723,23 @@ def _finance_data(company, customer, cutoff):
 		"Payment Schedule",
 		["parent", "due_date", "payment_term", "payment_amount"],
 	)
+	uses = frappe.get_all(
+		"Customer Shipment Advance Use",
+		filters=dict(company=company, customer=customer),
+		fields=[
+			"payment_entry",
+			"delivery_note",
+			"sales_order",
+			"currency",
+			"posting_date",
+			"amount",
+			"receipt_amount",
+		],
+		order_by="posting_date, creation, name",
+		limit_page_length=0,
+	)
 	return invoices, dict(
+		advance_uses=uses,
 		entries=entries,
 		sources=sources,
 		base_currency=frappe.get_cached_value("Company", company, "default_currency"),
@@ -665,7 +775,7 @@ def get_shipment_financials(company, customer, as_of=None):
 		if rows["overdue"] > 0:
 			overdue.append({"currency": currency, "amount": float(rows["overdue"])})
 		for advance in rows["advances"]:
-			if advance["doctype"] == PE:
+			if advance["doctype"] == PE and advance["available"] > 0:
 				advances.append(
 					dict(
 						payment_entry=advance["name"],
@@ -702,7 +812,7 @@ def record_advance_application(review, payment_entry, amount, request_key):
 	doc.db_insert()
 
 
-def _add_shipment_history(financial, company, customer, cutoff, notes, orders, precision):
+def _add_shipment_history(financial, company, customer, cutoff, notes, orders, precision, advance_uses):
 	# These non-cash events explain the sequence without changing posted AR or cash totals.
 	for note in notes:
 		financial[note.currency]["transactions"].append(
@@ -715,21 +825,7 @@ def _add_shipment_history(financial, company, customer, cutoff, notes, orders, p
 				is_cash_movement=False,
 			)
 		)
-	uses = frappe.get_all(
-		"Customer Shipment Advance Use",
-		filters=dict(company=company, customer=customer, posting_date=["<=", cutoff]),
-		fields=[
-			"payment_entry",
-			"delivery_note",
-			"sales_order",
-			"currency",
-			"posting_date",
-			"amount",
-			"receipt_amount",
-		],
-		order_by="posting_date, creation, name",
-		limit_page_length=0,
-	)
+	uses = [u for u in advance_uses if getdate(u.posting_date) <= cutoff]
 	if not uses:
 		return
 	# Enforce the same per-voucher restrictions as the rest of the statement, including draft DNs.
@@ -737,9 +833,15 @@ def _add_shipment_history(financial, company, customer, cutoff, notes, orders, p
 	receipts = _read_parents(
 		PE,
 		dict(company=company, party_type="Customer", party=customer, name=["in", sorted(receipt_ids)]),
-		["name", "posting_date"],
+		["name", "posting_date", "docstatus", "total_allocated_amount"],
 	)
-	receipt_dates = {r.name: getdate(r.posting_date).isoformat() for r in receipts}
+	receipts = {r.name: r for r in receipts}
+	if receipt_ids != set(receipts):
+		_incomplete()
+	later = defaultdict(Decimal)
+	for event in advance_uses:
+		if getdate(event.posting_date) > cutoff:
+			later[event.payment_entry] += _number(event.amount)
 	note_ids = {u.delivery_note for u in uses}
 	_read_parents(DN, dict(company=company, customer=customer, name=["in", sorted(note_ids)]), ["name"])
 	order_ids = {u.sales_order for u in uses} - orders
@@ -755,14 +857,22 @@ def _add_shipment_history(financial, company, customer, cutoff, notes, orders, p
 		bucket = financial[use.currency]
 		key = (use.currency, use.payment_entry)
 		if key not in advances:
+			receipt = receipts[use.payment_entry]
+			# A cancelled receipt keeps its original native reference amounts and audit history.
+			# Its unused portion was voided, not applied to a shipment.
 			row = dict(
 				doctype=PE,
 				name=use.payment_entry,
-				date=receipt_dates.get(use.payment_entry),
+				date=getdate(receipt.posting_date).isoformat(),
 				amount=use.receipt_amount,
-				allocated=use.receipt_amount,
+				allocated=flt(
+					max(ZERO, _number(receipt.total_allocated_amount) - later[use.payment_entry]),
+					precision(use.currency),
+				),
 				available=0,
 			)
+			if receipt.docstatus == 2:
+				row.update(status="Cancelled", cancelled_amount=use.receipt_amount)
 			advances[key] = row
 			bucket["advances"].append(row)
 		when = getdate(use.posting_date).isoformat()
@@ -849,7 +959,9 @@ def _book(company, customer, cutoff):
 		invoice_orders={name: sorted(names) for name, names in links.items()},
 		precision_for=precision,
 	)
-	_add_shipment_history(financial, company, customer, cutoff, notes, visible_orders, precision)
+	_add_shipment_history(
+		financial, company, customer, cutoff, notes, visible_orders, precision, finance["advance_uses"]
+	)
 	deliveries = _unbilled_rows(
 		{doc.name: doc for doc in notes},
 		delivery_items,

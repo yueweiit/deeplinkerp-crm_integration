@@ -12,6 +12,66 @@ import frappe
 from crm_integration.crm_integration import delivery_note, shipment_statement
 
 
+def ensure_native_shipment_fixtures():
+	"""Populate only the ERPNext master data used by the native accounting tests."""
+	from erpnext.setup.setup_wizard.operations.install_fixtures import create_bank_account
+	from erpnext.setup.setup_wizard.setup_wizard import setup_complete
+	from frappe.tests.utils import make_test_objects
+	from frappe.utils import getdate
+
+	company, warehouse, bank = "_Test Company", "_Test Warehouse - _TC", "_Test Bank - _TC"
+	records = (
+		(
+			"Price List",
+			"Standard Selling",
+			dict(price_list_name="Standard Selling", selling=1, currency="INR"),
+		),
+		("Warehouse", warehouse, dict(warehouse_name="_Test Warehouse", company=company)),
+		(
+			"Item",
+			"_Test Item",
+			dict(
+				item_code="_Test Item",
+				item_name="_Test Item",
+				item_group="Products",
+				stock_uom="Nos",
+				is_stock_item=1,
+				allow_negative_stock=1,
+				valuation_rate=100,
+				item_defaults=[dict(company=company, default_warehouse=warehouse)],
+			),
+		),
+	)
+	if (
+		frappe.db.exists("Company", company)
+		and frappe.db.exists("Account", bank)
+		and all(frappe.db.exists(doctype, name) for doctype, name, _fields in records)
+	):
+		return
+	# The native setup wizard localizes master names. Tests address the standard English chart.
+	with patch.object(frappe.local, "lang", "en"):
+		for hook in frappe.get_hooks("before_tests", app_name="erpnext"):
+			frappe.get_attr(hook)()
+		args = frappe._dict(
+			country="India",
+			currency="INR",
+			company_name=company,
+			company_abbr="_TC",
+			fy_start_date=getdate().replace(month=1, day=1),
+			fy_end_date=getdate().replace(month=12, day=31),
+			chart_of_accounts="Standard",
+			domain="Manufacturing",
+			bank_account="_Test Bank",
+		)
+		if not frappe.db.exists("Company", company):
+			setup_complete(args)
+		if not frappe.db.exists("Account", bank):
+			create_bank_account(args)
+		for doctype, name, fields in records:
+			if not frappe.db.exists(doctype, name):
+				make_test_objects(f"Shipment Statement {doctype}", {doctype: [fields]}, commit=True)
+
+
 class TestShipmentPolicy(TestCase):
 	def note(self, **extra):
 		values = dict(
@@ -126,6 +186,10 @@ class TestShipmentPolicy(TestCase):
 
 
 class TestNativeShipmentPayment(TestCase):
+	@classmethod
+	def setUpClass(cls):
+		ensure_native_shipment_fixtures()
+
 	def setUp(self):
 		from frappe.utils import add_days, nowdate
 
@@ -553,6 +617,7 @@ class TestConcurrentShipmentRelease(TestCase):
 		self.site, self.sites = frappe.local.site, os.path.abspath(frappe.local.sites_path)
 		if not frappe.conf.allow_tests or "test" not in self.site:
 			self.skipTest("Committed concurrency fixtures require a disposable test site")
+		ensure_native_shipment_fixtures()
 		self.key = f"Shipment race {uuid4().hex[:12]}"
 		self.customer = frappe.get_doc(
 			dict(doctype="Customer", customer_name=self.key, customer_type="Individual")
