@@ -545,6 +545,84 @@ test("unverifiable balances stay on their page with a reason and no misleading f
 	assert.equal(desk.nextStart, 31);
 });
 
+test("live balances show the verified amount still due first and keep currencies, zero and unknown distinct", async () => {
+	const { ui, context } = fixture();
+	const { desk, results } = listDesk(ui);
+	const figures = { customer: "C-A", outstanding: 121, overdue: 77, advance: 36, unbilled: 3 };
+	const rows = [
+		{ ...figures, currency: "MXN", actual_due: 143.625, precision: 3 },
+		{ ...figures, currency: "USD", actual_due: 0 },
+		{ ...figures, currency: "CAD" },
+		{ ...figures, currency: "EUR", actual_due: null },
+		{ ...figures, currency: "BRL", actual_due: 999, unavailable: true },
+	];
+	desk.renderRows({ rows, has_more: false });
+	const list = results();
+	const headers = [...list.matchAll(/<th [^>]*scope="col">([^<]+)<\/th>/g)].map(
+		(match) => match[1]
+	);
+	assert.deepEqual(headers.slice(0, 4), [
+		"Customer",
+		"Currency",
+		"Amount Still Due",
+		"Outstanding Receivables",
+	]);
+	const listRows = [...list.matchAll(/<tr data-index="\d+">([\s\S]*?)<\/tr>/g)].map(
+		(match) => match[1]
+	);
+	const value = (markup) =>
+		markup.match(/data-label="Amount Still Due">([\s\S]*?)<\/td>/)?.[1] || "";
+	assert.match(value(listRows[0]), />143\.625</);
+	assert.match(value(listRows[1]), />0\.00</);
+	for (const row of listRows.slice(2)) {
+		assert.match(value(row), /Not verified/);
+		assert.doesNotMatch(value(row), /999|0\.00/);
+	}
+	assert.match(listRows[0], /balance\/MX\/C-A\/MXN/);
+	assert.match(listRows[1], /balance\/MX\/C-A\/USD/);
+	desk.detailSequence = 0;
+	desk.renderLedger = () => {};
+	for (const row of rows.slice(0, 4)) {
+		desk.scope = { company: "MX", customer: row.customer, currency: row.currency };
+		context.frappe.call = async () => ({ message: { totals: row, precision: row.precision } });
+		await ui.StatementDesk.prototype.loadBalance.call(desk);
+		const summary = desk.root.querySelector(".cs-totals").innerHTML;
+		assert.equal(summary.match(/<dt>([^<]+)<\/dt>/)?.[1], "Amount Still Due");
+		const first = summary.match(/<dd>([\s\S]*?)<\/dd>/)?.[1] || "";
+		const text = (html) => html.replace(/<[^>]+>/g, "").trim();
+		assert.equal(text(first), text(value(listRows[rows.indexOf(row)])));
+	}
+	const archived = ui.statementTable([{ ...figures, status: "Issued", currency: "MXN" }]);
+	assert.doesNotMatch(archived, /Amount Still Due|143\.625/);
+});
+
+test("an empty unfiltered statement list opens this company's live balances without creating a statement", () => {
+	const { ui, routes, calls } = fixture();
+	const { desk, results } = listDesk(ui);
+	desk.tab = "statements";
+	desk.filters = { company: "Norte & Cía.", period: "all", customer: "Previous customer" };
+	const empty = { items: [], total: 0, permissions: { read: true, create: false } };
+	desk.renderRows(empty);
+	assert.match(results(), /No saved statements to show for Norte &amp; Cía\./);
+	assert.match(results(), />View Customer Balances<\/button>/);
+	desk.dispatch({ target: { closest: () => ({ dataset: { action: "view-balances" } }) } });
+	assert.deepEqual(routes[0].flat(), ["customer-statements", "balances", "Norte & Cía."]);
+	assert.deepEqual(calls, []);
+	for (const filter of [{ query: "ST-002" }, { status: "Issued" }, { period: "month" }]) {
+		desk.filters = { company: "Norte & Cía.", period: "all", ...filter };
+		desk.renderRows(empty);
+		assert.match(results(), /No statements match these filters/);
+		assert.doesNotMatch(results(), /View Customer Balances/);
+	}
+	desk.filters = { company: "Norte & Cía.", period: "all" };
+	desk.renderRows({ ...empty, permissions: { read: false } });
+	assert.doesNotMatch(results(), /View Customer Balances/);
+	desk.tab = "balances";
+	desk.renderRows({ rows: [], has_more: false });
+	assert.match(results(), /No balances match these filters/);
+	assert.doesNotMatch(results(), /View Customer Balances/);
+});
+
 test("balance pagination remembers the server cursors when one page contains only unverifiable customers", () => {
 	const { ui } = fixture();
 	const { desk } = listDesk(ui);
