@@ -1,0 +1,302 @@
+from datetime import date
+from unittest import TestCase
+from unittest.mock import patch
+
+import frappe
+
+from crm_integration.crm_integration import statement_ledger as ledger
+
+D = frappe._dict
+JAN = date(2026, 1, 1)
+FEB = date(2026, 2, 1)
+MAR = date(2026, 3, 1)
+
+
+def bill(name, currency="USD", rate=20, amount=100, **values):
+	return D(
+		dict(
+			dict(
+				name=name,
+				posting_date=JAN,
+				due_date=FEB,
+				currency=currency,
+				conversion_rate=rate,
+				grand_total=amount,
+				rounding_adjustment=0,
+				party_account_currency="MXN",
+				is_return=0,
+			),
+			**values,
+		)
+	)
+
+
+def ple(dt, name, against_dt, against, amount, when=JAN, currency="MXN"):
+	return D(
+		voucher_type=dt,
+		voucher_no=name,
+		against_voucher_type=against_dt,
+		against_voucher_no=against,
+		posting_date=when,
+		amount_in_account_currency=amount,
+		amount=amount,
+		account_currency=currency,
+		account=currency + " AR",
+	)
+
+
+def financial(invoices, entries, **kwargs):
+	sources = {(ledger.SI, row.name): row for row in invoices}
+	sources[(ledger.SO, "SO")] = D(transaction_date=JAN)
+	sources.update(kwargs.pop("sources", {}))
+	return ledger._financial_rows(entries, sources, "MXN", MAR, **kwargs)
+
+
+class TestStatementLedger(TestCase):
+	def test_as_of_ledger_converts_foreign_invoice_once_and_splits_settled_terms(self):
+		si, pe = "Sales Invoice", "Payment Entry"
+		payments = {(pe, "PE"): D(name="PE", posting_date=FEB, payment_type="Receive")}
+		terms = [
+			D(parent="INV", payment_term="First", due_date=FEB, payment_amount=40),
+			D(parent="INV", payment_term="Second", due_date=MAR, payment_amount=60),
+		]
+		refs = [
+			D(
+				parent="PE",
+				reference_doctype=si,
+				reference_name="INV",
+				payment_term="Second",
+				allocated_amount=400,
+			)
+		]
+		rows = financial(
+			[bill("INV")],
+			[ple(si, "INV", si, "INV", 2000), ple(pe, "PE", si, "INV", -400, FEB)],
+			sources=payments,
+			schedules=terms,
+			payment_refs=refs,
+		)
+		self.assertEqual(
+			[(r["due_date"], r["outstanding"]) for r in rows["USD"]["receivables"]],
+			[(FEB.isoformat(), 40), (MAR.isoformat(), 40)],
+		)
+		self.assertEqual(rows["USD"]["overdue"], 40)
+		self.assertEqual(rows["USD"]["transactions"][-1]["amount"], -20)
+
+	def test_credit_notes_refunds_and_receipts_allocated_to_orders_stay_distinct(self):
+		si, pe = "Sales Invoice", "Payment Entry"
+		inv = bill("I", "MXN", 1)
+		credit = bill("CR", "MXN", 1, -30, is_return=1, return_against="I")
+		standalone = bill("NOTE", "MXN", 1, -7, is_return=1, update_outstanding_for_self=1)
+		sources = {
+			(pe, p): D(name=p, posting_date=JAN, payment_type=k) for p, k in (("R", "Receive"), ("RF", "Pay"))
+		}
+		rows = financial(
+			[inv, credit, standalone],
+			[
+				ple(si, "I", si, "I", 100),
+				ple(si, "CR", si, "I", -30),
+				ple(pe, "RF", si, "CR", 10),
+				ple(si, "NOTE", si, "NOTE", -7),
+				ple(pe, "R", si, "I", -25),
+				ple(pe, "R", pe, "R", -75),
+			],
+			sources=sources,
+			payment_refs=[
+				D(parent="R", reference_doctype="Sales Order", reference_name="SO", allocated_amount=35)
+			],
+		)
+		self.assertEqual(
+			{r["name"]: r["outstanding"] for r in rows["MXN"]["receivables"]}, {"I": 55, "NOTE": -7}
+		)
+		self.assertEqual(
+			[(r["name"], r["amount"], r["allocated"], r["available"]) for r in rows["MXN"]["advances"]],
+			[("R", 100, 60, 40)],
+		)
+
+	def test_prepaid_future_invoice_is_available_but_original_order_reservation_is_not(self):
+		si, pe = "Sales Invoice", "Payment Entry"
+		later = bill("NEXT", posting_date=date(2026, 5, 1))
+		sources = {(pe, p): D(name=p, posting_date=JAN, payment_type="Receive") for p in ("CASH", "BOOKED")}
+		refs = [
+			D(
+				parent="BOOKED",
+				reference_doctype=si,
+				reference_name="NEXT",
+				allocated_amount=10,
+				advance_voucher_type="Sales Order",
+				advance_voucher_no="SO",
+			)
+		]
+		rows = financial(
+			[later],
+			[ple(pe, "CASH", si, "NEXT", -20), ple(pe, "BOOKED", si, "NEXT", -10)],
+			sources=sources,
+			payment_refs=refs,
+		)
+		self.assertEqual([(r["name"], r["available"]) for r in rows["MXN"]["advances"]], [("CASH", 20)])
+		self.assertFalse(rows.get("USD", {}).get("receivables"))
+
+	def test_delivery_refs_returns_and_order_fifo_count_only_remaining_quantities(self):
+		notes = {
+			n: D(name=n, posting_date=d, is_return=ret, currency=currency)
+			for n, d, ret, currency in (
+				("D1", JAN, 0, "USD"),
+				("D2", FEB, 0, "USD"),
+				("RET", FEB, 1, "USD"),
+				("UNLINKED", FEB, 0, "MXN"),
+			)
+		}
+
+		def item(name, parent, qty, net, **kwargs):
+			return D(name=name, parent=parent, stock_qty=qty, net_amount=net, **kwargs)
+
+		delivery_items = [
+			item("a", "D1", 10, 100, so_detail="so-i", against_sales_order="SO"),
+			item("b", "D2", 10, 200, so_detail="so-i", against_sales_order="SO"),
+			item("r", "RET", -2, -20, dn_detail="a"),
+			item("x", "UNLINKED", 1, 50),
+		]
+		invoices = {
+			n: bill(n, update_billed_amount_in_delivery_note=1, is_return=n == "CR")
+			for n in ("S1", "S2", "CR", "S3")
+		}
+		invoice_items = [
+			item("s1", "S1", 4, 35, dn_detail="a"),
+			item("s2", "S2", 7, 100, so_detail="so-i"),
+			item("sc", "CR", -1, -10, dn_detail="r"),
+			item("unrelated", "S3", 99, 999),
+		]
+		rows = ledger._unbilled_rows(notes, delivery_items, invoices, invoice_items, {"SO"})
+		self.assertEqual([(r["name"], r["amount"]) for r in rows["USD"]], [("D2", 160)])
+		self.assertEqual([(r["name"], r["amount"]) for r in rows["MXN"]], [("UNLINKED", 50)])
+
+	def test_invoice_first_shipment_is_allocated_once_and_stock_invoices_do_not_consume_other_notes(self):
+		notes = {"D": D(name="D", currency="USD", posting_date=JAN)}
+		invoice = {"ADV": bill("ADV"), "WITH-STOCK": bill("WITH-STOCK", update_stock=1)}
+		details = [
+			D(name="dn1", parent="D", so_detail="item", si_detail="advi", stock_qty=3, net_amount=30),
+			D(name="dn2", parent="D", so_detail="item", stock_qty=8, net_amount=80),
+		]
+		sales = [
+			D(name="advi", parent="ADV", so_detail="item", stock_qty=5),
+			D(name="stock", parent="WITH-STOCK", so_detail="item", stock_qty=8),
+		]
+		self.assertEqual(ledger._unbilled_rows(notes, details, invoice, sales, set())["USD"][0]["amount"], 60)
+
+	def test_restricted_parent_and_missing_exchange_rate_fail_closed(self):
+		with (
+			patch.object(ledger, "_require_fields"),
+			patch.object(frappe, "get_list", return_value=[]),
+			patch.object(frappe.db, "count", return_value=1),
+		):
+			with self.assertRaises(frappe.PermissionError):
+				ledger._read_parents("Sales Invoice", {"company": "A", "customer": "C"}, ["name", "currency"])
+		with self.assertRaises(frappe.ValidationError):
+			financial([bill("I", rate=0)], [ple("Sales Invoice", "I", "Sales Invoice", "I", 55)])
+
+	def test_journal_advance_already_applied_to_invoice_does_not_turn_an_unrelated_credit_into_cash(self):
+		je, si = ledger.JE, ledger.SI
+		journal = {(je, "J"): D(name="J", posting_date=JAN)}
+		lines = [
+			D(
+				parent="J",
+				is_advance="Yes",
+				account_currency="MXN",
+				credit_in_account_currency=20,
+				reference_type=si,
+				reference_name="I",
+			),
+			D(parent="J", is_advance="No", account_currency="MXN", credit_in_account_currency=10),
+		]
+		rows = financial(
+			[bill("I", "MXN", 1)],
+			[ple(si, "I", si, "I", 100), ple(je, "J", si, "I", -20), ple(je, "J", je, "J", -10)],
+			sources=journal,
+			journal_lines=lines,
+		)
+		self.assertEqual(rows["MXN"]["advances"], [])
+		self.assertEqual(
+			{row["name"]: row["outstanding"] for row in rows["MXN"]["receivables"]}, {"I": 80, "J": -10}
+		)
+
+	def test_order_reserved_after_cutoff_is_free_at_prior_accounting_date(self):
+		pe, so = ledger.PE, ledger.SO
+		sources = {
+			(pe, "P"): D(payment_type="Receive", posting_date=JAN),
+			(so, "FUTURE"): D(transaction_date=date(2026, 4, 1)),
+		}
+		refs = [D(parent="P", reference_doctype=so, reference_name="FUTURE", allocated_amount=30)]
+		rows = financial([], [ple(pe, "P", pe, "P", -30)], sources=sources, payment_refs=refs)
+		self.assertEqual(rows["MXN"]["advances"][0]["available"], 30)
+
+	def test_shipment_receipt_candidates_match_statement_and_exclude_journal_credits(self):
+		pe, je, si = ledger.PE, ledger.JE, ledger.SI
+		data = dict(
+			sources={
+				(pe, "P"): D(payment_type="Receive", posting_date=JAN),
+				(je, "J"): D(posting_date=JAN),
+				(si, "I"): bill("I", "MXN", 1),
+			},
+			entries=[ple(pe, "P", pe, "P", -25), ple(je, "J", je, "J", -10), ple(si, "I", si, "I", 100)],
+			base_currency="MXN",
+			cutoff=MAR,
+			journal_lines=[
+				D(parent="J", is_advance="Yes", account_currency="MXN", credit_in_account_currency=10)
+			],
+		)
+		with (
+			patch.object(ledger, "_require_customer"),
+			patch.object(ledger, "_finance_data", return_value=([], data)),
+			patch.object(ledger, "_precision", return_value=lambda _c: 2),
+		):
+			snapshot = ledger.get_shipment_financials("A", "C", MAR)
+		self.assertEqual(
+			snapshot,
+			{
+				"overdue": [{"currency": "MXN", "amount": 100}],
+				"advances": [
+					{
+						"payment_entry": "P",
+						"currency": "MXN",
+						"available_amount": 25,
+						"posting_date": JAN.isoformat(),
+					}
+				],
+			},
+		)
+
+	def test_company_and_customer_denial_stops_before_reading_a_ledger(self):
+		with (
+			patch.object(ledger, "require_context", side_effect=frappe.PermissionError),
+			patch.object(ledger, "_book") as read,
+			self.assertRaises(frappe.PermissionError),
+		):
+			ledger.build_statement("Other company", "Private customer", "USD", JAN, MAR)
+		read.assert_not_called()
+
+	def test_balance_search_pages_currencies_and_checks_each_customer(self):
+		def select(doctype, **options):
+			if doctype == "Customer":
+				self.assertEqual(options["or_filters"]["customer_name"], ["like", "%part%"])
+				return [D(name="AC", customer_name="Spare parts")]
+			if doctype == ledger.SO:
+				self.assertEqual(options["filters"]["company"], "MX")
+				self.assertEqual(options["filters"]["customer"], ["in", ["AC"]])
+				return [D(customer="AC", currency="MXN"), D(customer="AC", currency="USD")]
+			return []
+
+		with (
+			patch.object(ledger, "require_context") as check,
+			patch.object(ledger, "get_user_permissions", return_value={}),
+			patch.object(frappe, "get_list", side_effect=select),
+			patch.object(frappe, "has_permission", return_value=True),
+			patch.object(ledger, "_book", return_value=({}, {}, {}, lambda _c: 2)),
+		):
+			page = ledger.get_customer_balances("MX", "part", page_length=1)
+			next_page = ledger.get_customer_balances("MX", "part", start=page["next_start"], page_length=1)
+		self.assertEqual((page["rows"][0]["currency"], page["has_more"]), ("MXN", True))
+		self.assertEqual((next_page["rows"][0]["currency"], next_page["has_more"]), ("USD", False))
+		self.assertEqual(
+			[call.args for call in check.call_args_list], [("MX",), ("MX", "AC"), ("MX",), ("MX", "AC")]
+		)
