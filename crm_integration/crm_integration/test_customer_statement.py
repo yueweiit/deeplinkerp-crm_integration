@@ -220,6 +220,39 @@ class TestStatementLifecycle(IntegrationTestCase):
 		sync_statement_sidebar()
 		self.assertEqual(stamp(), first_stamp)
 
+	def test_legacy_menu_in_developer_mode_updates_only_the_site(self):
+		if frappe.db.exists("DocType", "Sidebar"):
+			self.skipTest("This Desk uses the site sidebar layer")
+		from frappe.desk.doctype.workspace_sidebar import workspace_sidebar
+
+		from crm_integration.setup import sync_statement_sidebar
+
+		if not frappe.db.exists("Workspace Sidebar", "Selling"):
+			order = dict(type="Link", label="Sales Order", link_type="DocType", link_to="Sales Order")
+			frappe.get_doc(dict(doctype="Workspace Sidebar", title="Selling", items=[order])).insert()
+		frappe.db.set_value("Workspace Sidebar", "Selling", {"standard": 1, "app": "erpnext"})
+		filters = dict(
+			parent="Selling",
+			parenttype="Workspace Sidebar",
+			parentfield="items",
+			link_type="Page",
+			link_to="customer-statements",
+		)
+		frappe.db.delete("Workspace Sidebar Item", filters)
+		frappe.clear_document_cache("Workspace Sidebar", "Selling")
+		with (
+			patch.dict(frappe.conf, developer_mode=1),
+			patch.dict(frappe.flags, in_import=False),
+			patch.object(
+				workspace_sidebar,
+				"create_directory_on_app_path",
+				side_effect=AssertionError("Core menu export"),
+			),
+		):
+			sync_statement_sidebar()
+			self.assertFalse(frappe.flags.in_import)
+			self.assertTrue(frappe.db.exists("Workspace Sidebar Item", filters))
+
 	def test_site_menu_upgrade_preserves_custom_labels_hidden_links_and_personal_arrangement(self):
 		if not frappe.db.exists("DocType", "Sidebar"):
 			self.skipTest("This Desk stores the Selling menu in Workspace Sidebar")
