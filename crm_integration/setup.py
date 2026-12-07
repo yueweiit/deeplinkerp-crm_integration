@@ -47,7 +47,13 @@ def sync_statement_sidebar():
 	elif frappe.db.exists("Workspace Sidebar", "Selling"):
 		sidebar = frappe.get_doc("Workspace Sidebar", "Selling", for_update=True)
 		if ensure_statement_sidebar_link(sidebar):
-			sidebar.save(ignore_permissions=True)
+			# Legacy Desk exports a standard sidebar to its owning app in developer mode.
+			in_import = frappe.flags.in_import
+			try:
+				frappe.flags.in_import = True
+				sidebar.save(ignore_permissions=True)
+			finally:
+				frappe.flags.in_import = in_import
 
 
 def ensure_statement_sidebar_link(sidebar, method=None):
