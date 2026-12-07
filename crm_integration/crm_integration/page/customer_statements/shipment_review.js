@@ -85,7 +85,7 @@ class ShipmentPanel {
 		const overdue = (r.overdue || []).map(p => `${money(p.amount,p.currency)} ${esc(p.currency)}`).join(" · ");
 		const bound = (r.allocations || []).map(a => `${link("Payment Entry",a.payment_entry)} · ${money(a.amount,r.currency)} ${esc(r.currency)}`).join(", ");
 		this.root.innerHTML = heading + `<div class="cs-ship-policy">${mode}<span>${esc(r.currency)}</span>${released}</div>
-			<dl class="cs-metrics cs-ship-amounts">${metric(__("Shipment Amount"),r.shipment_amount)}
+			<dl class="cs-metrics cs-ship-amounts">${metric(__("Shipment Amount",null,"Customer Shipment Review"),r.shipment_amount)}
 				${metric(__("Required Before Shipment"),r.required_before_delivery,'data-value="required"')}
 				${metric(__("Received for Shipment"),r.received_amount)}
 				${metric(__("Due After Application"),r.remaining_amount,'data-value="remaining"')}</dl>

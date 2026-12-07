@@ -438,3 +438,38 @@ Shipment Review,发货前核对
 As of {0},截至 {0}
 Preview,预览
 Manage statement access through company and customer permissions.,请通过公司和客户权限管理对账单访问范围。
+Search,搜索
+Released,已放行
+Mixed,混合
+Voided,已作废
+Balance unavailable,余额暂无法核实
+Page {0},第 {0} 页
+Applied Shipments,抵用批次
+Non-cash movement,非现金变动
+Related Document,关联单据
+Cannot Prepare Delivery Note,无法准备销售出库单
+"A delivery note can be prepared when the order is pending final payment, deliverable or partially delivered.",订单处于待结尾款、可发货或部分已发货状态时，可以准备销售出库单。
+出库单关联已变动，请刷新后重试。,出库单关联已变动，请刷新后重试。
+历史退货与订单币种不一致，请先核对原单。,历史退货与订单币种不一致，请先核对原单。
+已收发票与订单币种不一致，请先确认汇率和收款分配。,已收发票与订单币种不一致，请先确认汇率和收款分配。
+无权核验本批收款所关联的销售发票。,无权核验本批收款所关联的销售发票。
+该笔款项已被历史发货或退款占用，请核对原始分配后重试。,该笔款项已被历史发货或退款占用，请核对原始分配后重试。
+Allocated,已抵用金额,Customer Account Statement
+Allocated Amount,已抵用金额,Customer Account Statement
+Settled,已结金额,Customer Account Statement
+Settled Amount,已结金额,Customer Account Statement
+Outstanding,未结金额,Customer Account Statement
+Outstanding Amount,未结金额,Customer Account Statement
+Received Amount,实收金额,Customer Account Statement
+Available,可用金额,Customer Account Statement
+Receivable,应收单号,Customer Account Statement
+Order Amount,订单金额,Customer Account Statement
+Transactions,往来流水,Customer Account Statement
+Receipt,收款,Customer Account Statement
+Credit Note,贷项通知单,Customer Account Statement
+Shipment,发货,Customer Account Statement
+Shipment Return,销售退货,Customer Account Statement
+Advance Applied,抵用预收款,Customer Account Statement
+Shipment Amount,本批发货金额,Customer Shipment Review
+另一笔发货核款正在更新收款或订单，请刷新后重试。,另一笔发货核款正在更新收款或订单，请刷新后重试。
+收款账户与订单币种不一致，请先在原生单据确认。,收款账户与订单币种不一致，请先在原生单据确认。

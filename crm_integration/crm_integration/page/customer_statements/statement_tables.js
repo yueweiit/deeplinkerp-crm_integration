@@ -118,7 +118,7 @@ function balanceTable(items, company) {
 function ledgerTabs() {
 	return [
 		["receivables",__("Open Receivables")], ["deliveries",__("Delivered, Unbilled")],
-		["advances",__("Advance Details")], ["transactions",__("Transactions")], ["orders",__("Historical Sales Orders")],
+		["advances",__("Advance Details")], ["transactions",__("Transactions",null,"Customer Account Statement")], ["orders",__("Historical Sales Orders")],
 	];
 }
 
@@ -147,11 +147,11 @@ function ledgerTable(key, data, currency, withLinks = true) {
 			? `${kind}<small class="cs-movement-type">${esc(__("Non-cash movement"))}</small>` : kind;
 	};
 	const definitions = {
-		receivables: [source(__("Receivable"),"Sales Invoice"),order,text(__("Due Date"),row => dateText(row.due_date)),amount(__("Amount"),"amount"),amount(__("Settled"),"settled"),amount(__("Outstanding"),"outstanding")],
+		receivables: [source(__("Receivable",null,"Customer Account Statement"),"Sales Invoice"),order,text(__("Due Date"),row => dateText(row.due_date)),amount(__("Amount"),"amount"),amount(__("Settled",null,"Customer Account Statement"),"settled"),amount(__("Outstanding",null,"Customer Account Statement"),"outstanding")],
 		deliveries: [source(__("Delivery Note"),"Delivery Note"),order,date,amount(__("Unbilled Amount"),"amount")],
-		advances: [source(__("Payment Entry"),"Payment Entry"),date,amount(__("Received Amount"),"amount"),amount(__("Allocated"),"allocated"),amount(__("Available"),"available")],
+		advances: [source(__("Payment Entry"),"Payment Entry"),date,amount(__("Received Amount",null,"Customer Account Statement"),"amount"),amount(__("Allocated",null,"Customer Account Statement"),"allocated"),amount(__("Available",null,"Customer Account Statement"),"available")],
 		transactions: [source(__("Source Document")),date,text(__("Description"),movement),amount(__("Amount"),"amount")],
-		orders: [source(__("Sales Order"),"Sales Order"),date,amount(__("Order Amount"),"amount"),text(__("Status"),row => esc(__(row.status || dash)))],
+		orders: [source(__("Sales Order"),"Sales Order"),date,amount(__("Order Amount",null,"Customer Account Statement"),"amount"),text(__("Status"),row => esc(__(row.status || dash)))],
 	};
 	const columns = definitions[key];
 	const rows = data?.[key] || [];

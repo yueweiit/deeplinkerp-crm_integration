@@ -770,3 +770,38 @@ Shipment Review,Revisión previa a la entrega
 As of {0},Al {0}
 Preview,Vista previa
 Manage statement access through company and customer permissions.,Administre el acceso al estado de cuenta mediante permisos de empresa y cliente.
+Search,Buscar
+Released,Liberado
+Mixed,Mixto
+Voided,Anulado
+Balance unavailable,Saldo no verificable
+Page {0},Página {0}
+Applied Shipments,Entregas con anticipo aplicado
+Non-cash movement,Movimiento sin flujo de efectivo
+Related Document,Documento relacionado
+Cannot Prepare Delivery Note,No se puede preparar la entrega
+"A delivery note can be prepared when the order is pending final payment, deliverable or partially delivered.","Puede preparar la entrega cuando el pedido esté pendiente del pago final, listo para entregar o parcialmente entregado."
+出库单关联已变动，请刷新后重试。,Cambió el pedido vinculado a la entrega. Actualice la revisión y vuelva a intentarlo.
+历史退货与订单币种不一致，请先核对原单。,La moneda de una devolución anterior difiere de la del pedido. Revise los documentos de origen.
+已收发票与订单币种不一致，请先确认汇率和收款分配。,La moneda de la factura cobrada difiere de la del pedido. Revise el tipo de cambio y cómo se aplicó el cobro.
+无权核验本批收款所关联的销售发票。,No tiene permiso para consultar las facturas de venta vinculadas a los cobros de esta entrega.
+该笔款项已被历史发货或退款占用，请核对原始分配后重试。,Una entrega anterior o un reembolso ya utiliza este importe. Revise la aplicación original antes de volver a intentarlo.
+Allocated,Importe aplicado,Customer Account Statement
+Allocated Amount,Importe aplicado,Customer Account Statement
+Settled,Importe liquidado,Customer Account Statement
+Settled Amount,Importe liquidado,Customer Account Statement
+Outstanding,Saldo pendiente,Customer Account Statement
+Outstanding Amount,Saldo pendiente,Customer Account Statement
+Received Amount,Importe recibido,Customer Account Statement
+Available,Importe disponible,Customer Account Statement
+Receivable,Documento por cobrar,Customer Account Statement
+Order Amount,Importe del pedido,Customer Account Statement
+Transactions,Movimientos de la cuenta,Customer Account Statement
+Receipt,Cobro,Customer Account Statement
+Credit Note,Nota de crédito,Customer Account Statement
+Shipment,Entrega de mercancía,Customer Account Statement
+Shipment Return,Devolución de mercancía,Customer Account Statement
+Advance Applied,Aplicación de anticipo,Customer Account Statement
+Shipment Amount,Importe de esta entrega,Customer Shipment Review
+另一笔发货核款正在更新收款或订单，请刷新后重试。,Otra revisión de entrega está actualizando el cobro o el pedido. Actualice la página y vuelva a intentarlo.
+收款账户与订单币种不一致，请先在原生单据确认。,La moneda de la cuenta de cobro difiere de la del pedido. Revise el documento de origen.
