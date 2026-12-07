@@ -775,6 +775,10 @@ Released,Liberado
 Mixed,Mixto
 Voided,Anulado
 Balance unavailable,Saldo no verificable
+Amount Still Due,Saldo pendiente de cobro
+Not verified,Sin verificar,Customer Account Statement
+No saved statements to show for {0}.,No hay estados de cuenta guardados para mostrar en {0}.
+View Customer Balances,Ver saldos de clientes
 Page {0},Página {0}
 Applied Shipments,Entregas con anticipo aplicado
 Non-cash movement,Movimiento sin flujo de efectivo

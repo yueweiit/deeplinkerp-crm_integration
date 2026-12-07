@@ -255,6 +255,33 @@
 					this.listStatus(__("Could not load records."), true);
 			}
 		}
+		emptyList(result) {
+			const { company, period, query, status } = this.filters;
+			if (this.tab === "balances")
+				return `<p class="cs-empty">${esc(__("No balances match these filters."))}</p>`;
+			if (
+				result.total !== 0 ||
+				!company ||
+				query ||
+				status ||
+				(period && period !== "all")
+			) {
+				return `<p class="cs-empty">${esc(__("No statements match these filters."))}</p>`;
+			}
+			const canView =
+				frappe.model.can_read(api.doctype) &&
+				(!result.permissions || right(result, "read"));
+			return `<div class="cs-empty cs-company-empty"><span>${esc(
+				__("No saved statements to show for {0}.", [company])
+			)}</span>
+				${
+					canView
+						? btn("view-balances", __("View Customer Balances"), {
+								style: "btn-primary",
+						  })
+						: ""
+				}</div>`;
+		}
 		renderRows(result) {
 			const statements = this.tab === "statements";
 			const rows = statements ? result.items || [] : result.rows || [];
@@ -268,11 +295,7 @@
 				? statements
 					? statementTable(rows)
 					: balanceTable(rows, this.filters.company)
-				: `<p class="cs-empty">${
-						statements
-							? esc(__("No statements match these filters."))
-							: esc(__("No balances match these filters."))
-				  }</p>`;
+				: this.emptyList(result);
 			this.nextStart = statements ? this.start + pageLength : Number(result.next_start);
 			const hasNext = statements
 				? this.start + rows.length < result.total
@@ -496,7 +519,8 @@
 				this.root.querySelector(".cs-totals").innerHTML = metricStrip(
 					data.totals,
 					currency,
-					data.precision
+					data.precision,
+					{ liveBalance: true }
 				);
 				this.root.querySelector('[data-action="preview"]').disabled = false;
 				this.renderLedger();
@@ -572,6 +596,8 @@
 				return this.rowAction(action, this.rows[Number(row)]);
 			}
 			switch (action) {
+				case "view-balances":
+					return api.openBalances(this.filters.company);
 				case "list-tab":
 					return key === "balances"
 						? api.openBalances(this.filters.company)

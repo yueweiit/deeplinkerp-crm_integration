@@ -166,6 +166,7 @@ function balanceTable(items, company) {
 	const columns = [
 		{ title: __("Customer") },
 		{ title: __("Currency"), cls: "cs-currency" },
+		{ title: __("Amount Still Due"), cls: "cs-money cs-actual-due" },
 		...totalsColumns(),
 	];
 	const rows = items.map((row) => {
@@ -178,6 +179,7 @@ function balanceTable(items, company) {
 		return [
 			identity,
 			esc(row.currency),
+			actualDueValue(row, row.currency, row.precision),
 			...totalsColumns().map((col) =>
 				row.unavailable ? dash : money(row[col.key], row.currency, row.precision)
 			),
@@ -356,8 +358,29 @@ function ledgerTable(key, data, currency, withLinks = true) {
 	);
 }
 
-function metricStrip(totals, currency, precision) {
-	return `<dl class="cs-metrics">${totalsColumns()
+function actualDueValue(balance, currency, precision) {
+	const raw = balance?.actual_due;
+	const value = typeof raw === "string" ? raw.trim() : raw;
+	if (!balance?.unavailable && (typeof value === "number" || typeof value === "string")) {
+		const formatted = money(value, currency, precision);
+		if (formatted !== dash) return formatted;
+	}
+	return `<span class="cs-unverified">${esc(
+		__("Not verified", null, "Customer Account Statement")
+	)}</span>`;
+}
+
+function metricStrip(totals, currency, precision, { liveBalance = false } = {}) {
+	const primary = liveBalance
+		? `<div class="cs-actual-due"><dt>${esc(__("Amount Still Due"))}</dt><dd>${actualDueValue(
+				totals,
+				currency,
+				precision
+		  )}</dd></div>`
+		: "";
+	return `<dl class="cs-metrics${
+		liveBalance ? " cs-live-metrics" : ""
+	}">${primary}${totalsColumns()
 		.map(
 			(col) => `<div class="${
 				col.key === "overdue" && Number(totals?.overdue) > 0 ? "cs-overdue" : ""

@@ -443,6 +443,10 @@ Released,已放行
 Mixed,混合
 Voided,已作废
 Balance unavailable,余额暂无法核实
+Amount Still Due,实际还欠
+Not verified,未核实,Customer Account Statement
+No saved statements to show for {0}.,{0} 暂无可查看的已保存对账单。
+View Customer Balances,查看客户余额
 Page {0},第 {0} 页
 Applied Shipments,抵用批次
 Non-cash movement,非现金变动
