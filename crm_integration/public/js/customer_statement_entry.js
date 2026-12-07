@@ -1,3 +1,4 @@
+/* global crm_integration */
 frappe.provide("crm_integration.customer_statements");
 
 (() => {
@@ -7,7 +8,14 @@ frappe.provide("crm_integration.customer_statements");
 	const defaultCompany = () => frappe.defaults.get_user_default("Company") || "";
 	function openBalance(company, customer, currency, ...source) {
 		if (!company || !currency) return openBalances(company, customer);
-		return frappe.set_route("customer-statements", "balance", company, customer, currency, ...source);
+		return frappe.set_route(
+			"customer-statements",
+			"balance",
+			company,
+			customer,
+			currency,
+			...source
+		);
 	}
 	function openBalances(company, customer) {
 		const route = ["customer-statements", "balances"];
@@ -19,8 +27,8 @@ frappe.provide("crm_integration.customer_statements");
 		if (!customer || !frappe.model.can_create("Payment Entry")) return;
 		const values = { payment_type: "Receive", party_type: "Customer", party: customer };
 		if (company) values.company = company;
-		return frappe.new_doc("Payment Entry", values, doc => {
-			if (doc.doctype === "Payment Entry") receiptDefaults.set(doc,{customer,company});
+		return frappe.new_doc("Payment Entry", values, (doc) => {
+			if (doc.doctype === "Payment Entry") receiptDefaults.set(doc, { customer, company });
 		});
 	}
 	function applyReceiptParty(frm) {
@@ -29,9 +37,14 @@ frappe.provide("crm_integration.customer_statements");
 		const source = receiptDefaults.get(doc);
 		if (!source) return;
 		receiptDefaults.delete(doc);
-		if (doc.__islocal && doc.payment_type === "Receive" && doc.party_type === "Customer" &&
-			!doc.party && (!source.company || source.company === doc.company)) {
-			return frm.set_value("party",source.customer);
+		if (
+			doc.__islocal &&
+			doc.payment_type === "Receive" &&
+			doc.party_type === "Customer" &&
+			!doc.party &&
+			(!source.company || source.company === doc.company)
+		) {
+			return frm.set_value("party", source.customer);
 		}
 	}
 	function addBalanceButton(frm) {
@@ -39,16 +52,25 @@ frappe.provide("crm_integration.customer_statements");
 		if (doc.__islocal || !frappe.model.can_read(doctype)) return;
 		const customer = doc.doctype === "Customer" ? doc.name : doc.customer;
 		if (!customer) return;
-		frm.add_custom_button(__("Customer Balance"), () => doc.doctype === "Customer"
-			? openBalances(defaultCompany(), customer)
-			: openBalance(doc.company, customer, doc.currency));
+		frm.add_custom_button(__("Customer Balance"), () =>
+			doc.doctype === "Customer"
+				? openBalances(defaultCompany(), customer)
+				: openBalance(doc.company, customer, doc.currency)
+		);
 	}
 	function addShipmentButton(frm) {
 		const doc = frm.doc;
 		if (!frappe.model.can_read(doctype) || !doc.customer) return;
 		if (doc.doctype === "Sales Order") {
-			if (doc.docstatus !== 1 || ["Closed","Completed","On Hold","Cancelled"].includes(doc.status)) return;
-		} else if (doc.docstatus !== 0 || !(doc.items || []).some(row => row.against_sales_order && Number(row.qty) > 0)) {
+			if (
+				doc.docstatus !== 1 ||
+				["Closed", "Completed", "On Hold", "Cancelled"].includes(doc.status)
+			)
+				return;
+		} else if (
+			doc.docstatus !== 0 ||
+			!(doc.items || []).some((row) => row.against_sales_order && Number(row.qty) > 0)
+		) {
 			return;
 		}
 		frm.add_custom_button(__("Review Shipment"), () => reviewShipment(frm));
@@ -61,14 +83,36 @@ frappe.provide("crm_integration.customer_statements");
 		if (doc.doctype === "Sales Order") {
 			return openBalance(doc.company, doc.customer, doc.currency, "Sales Order", doc.name);
 		}
-		const orders = [...new Set((doc.items || []).map(row => row.against_sales_order).filter(Boolean))];
-		const open = order => openBalance(doc.company, doc.customer, doc.currency, "Delivery Note", doc.name, order);
+		const orders = [
+			...new Set((doc.items || []).map((row) => row.against_sales_order).filter(Boolean)),
+		];
+		const open = (order) =>
+			openBalance(doc.company, doc.customer, doc.currency, "Delivery Note", doc.name, order);
 		if (orders.length === 1) return open(orders[0]);
 		if (orders.length > 1) {
-			return frappe.prompt({
-				fieldname: "order", fieldtype: "Select", label: __("Sales Order"), reqd: 1, options: ["", ...orders],
-			}, ({order}) => open(order), __("Review Shipment"), __("Review"));
+			return frappe.prompt(
+				{
+					fieldname: "order",
+					fieldtype: "Select",
+					label: __("Sales Order"),
+					reqd: 1,
+					options: ["", ...orders],
+				},
+				({ order }) => open(order),
+				__("Review Shipment"),
+				__("Review")
+			);
 		}
 	}
-	Object.assign(statements, {doctype, defaultCompany, openBalance, openBalances, recordAdvance, applyReceiptParty, addBalanceButton, addShipmentButton, reviewShipment});
+	Object.assign(statements, {
+		doctype,
+		defaultCompany,
+		openBalance,
+		openBalances,
+		recordAdvance,
+		applyReceiptParty,
+		addBalanceButton,
+		addShipmentButton,
+		reviewShipment,
+	});
 })();

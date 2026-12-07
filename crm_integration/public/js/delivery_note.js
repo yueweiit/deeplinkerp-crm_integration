@@ -1,3 +1,4 @@
+/* global crm_integration, erpnext */
 function load_crm_integration_enabled(frm) {
 	if (!frm || !frm.doc || !frm.doc.company) {
 		return Promise.resolve(false);

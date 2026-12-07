@@ -1,3 +1,4 @@
+/* global crm_integration */
 frappe.ui.form.on("Payment Entry", {
 	party_type(frm) {
 		return crm_integration.customer_statements.applyReceiptParty(frm);
