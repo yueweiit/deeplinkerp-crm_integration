@@ -21,7 +21,7 @@
 	color: var(--cs-muted); font-size: inherit; font-weight: 500; padding: 10px 4px 9px;
 }
 .cs-tab.is-current { color: var(--cs-link); border-bottom-color: var(--cs-link); }
-.cs-filters { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: flex-end; margin: 16px 0 18px; }
+.cs-filters { display: flex; gap: 8px 12px; flex-wrap: wrap; align-items: flex-start; margin: 16px 0 18px; }
 .cs-filter { display: flex; flex: 0 1 145px; min-width: 100px; max-width: 100%; margin: 0; flex-direction: column; }
 .cs-filter.cs-company, .cs-filter.cs-customer { flex-basis: 210px; }
 .cs-filter.cs-search { flex-basis: 230px; }
@@ -110,9 +110,10 @@ body:has(.cs-drawer.show):not(:has(.modal.show:not(.cs-drawer))) .modal-backdrop
 	.cs-statement-table tbody, .cs-balance-table tbody { display: grid; gap: 8px; }
 	.cs-statement-table tbody tr, .cs-balance-table tbody tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px 12px;
 		padding: 10px; border: 1px solid var(--cs-line); border-radius: 6px; }
-	.cs-statement-table td, .cs-balance-table td { display: flex; width: auto !important; justify-content: space-between; align-items: baseline; gap: 4px; padding: 2px 0; border: 0; }
+	.cs-statement-table td, .cs-balance-table td { display: grid; grid-template-columns: minmax(0,1fr); align-content: end; width: auto !important; gap: 2px; padding: 3px 0; border: 0; }
+	.cs-statement-table .cs-money .cs-value, .cs-balance-table .cs-money .cs-value { justify-self: end; }
 	.cs-statement-table td::before, .cs-balance-table td::before { content: attr(data-label); color: var(--cs-muted); font-size: 11px; text-align: start; }
-	.cs-statement-table td.cs-actions { justify-content: flex-end; }
+	.cs-statement-table td.cs-actions { display: flex; justify-content: flex-end; align-items: end; }
 	.cs-statement-table td.cs-actions::before { display: none; }
 	.cs-drawer-open .cs-list-results { width: 100%; }
 }
