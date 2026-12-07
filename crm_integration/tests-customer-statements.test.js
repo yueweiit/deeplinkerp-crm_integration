@@ -292,3 +292,26 @@ test("balance pagination remembers the server cursors when one page contains onl
 	assert.equal(desk.loaded,31);
 	click("previous");assert.equal(desk.loaded,0);
 });
+
+test("advance details identify every applied shipment and preserve old customer previews", () => {
+	const {ui}=fixture();
+	const data={advances:[{doctype:"Payment Entry",name:"PE-1",amount:500,allocated:120,available:380,applications:[
+		{delivery_note:"DN-1",sales_order:"SO-A",amount:45,date:"2026-12-01"},
+		{delivery_note:"DN-2",sales_order:"SO-B",amount:75,date:"2026-12-02"}]}]};
+	const html=ui.ledgerTable("advances",data,"MXN");
+	assert.match(html,/Applied Shipments/);assert.match(html,/href="\/desk\/delivery-note\/DN-1"/);
+	assert.match(html,/href="\/desk\/delivery-note\/DN-2"/);assert.match(html,/href="\/desk\/sales-order\/SO-B"/);
+	assert.match(html,/45\.00/);assert.match(html,/75\.00/);assert.match(html,/2026-12-02/);
+	assert.doesNotMatch(ui.ledgerTable("advances",data,"MXN",false),/DN-1|DN-2/);
+	assert.doesNotThrow(()=>ui.ledgerTable("advances",{advances:[{name:"PE-OLD",amount:10}]},"MXN"));
+});
+
+test("non-cash shipment activity links both documents without adding the movements to a cash total", () => {
+	const {ui}=fixture();
+	const rows=[{doctype:"Delivery Note",name:"DN-1",date:"2026-12-07",description:"Shipment",amount:50,is_cash_movement:false},
+		{doctype:"Payment Entry",name:"PE-8",date:"2026-12-07",description:"Advance Applied",amount:20,is_cash_movement:false,reference_doctype:"Delivery Note",reference_name:"DN-2"},
+		{doctype:"Payment Entry",name:"PE-9",date:"2026-11-26",description:"Receipt",amount:200}];
+	const html=ui.ledgerTable("transactions",{transactions:rows},"MXN");
+	assert.match(html,/href="\/desk\/payment-entry\/PE-8"/);assert.match(html,/href="\/desk\/delivery-note\/DN-2"/);
+	assert.equal((html.match(/Non-cash movement/g)||[]).length,2);assert.match(html,/200\.00/);assert.doesNotMatch(html,/<tfoot>/);
+});

@@ -132,15 +132,35 @@ function ledgerTable(key, data, currency, withLinks = true) {
 		return names.filter(Boolean).map(name => docLink("Sales Order",name)).join(", ") || dash;
 	});
 	const date = text(__("Date"),row => dateText(row.date));
+	const applications = row => {
+		const entries = (row.applications || []).filter(application => application?.delivery_note);
+		return entries.map(application => {
+			const order = application.sales_order ? docLink("Sales Order",application.sales_order) : "";
+			const details = [order, dateText(application.date), money(application.amount,currency,data.precision)].filter(Boolean);
+			return `<div class="cs-application">${docLink("Delivery Note",application.delivery_note)}
+				<small>${details.join(" · ")}</small></div>`;
+		}).join("") || dash;
+	};
+	const movement = row => {
+		const kind = row.description ? esc(__(row.description,null,"Customer Account Statement")) : dash;
+		return row.is_cash_movement === false
+			? `${kind}<small class="cs-movement-type">${esc(__("Non-cash movement"))}</small>` : kind;
+	};
 	const definitions = {
 		receivables: [source(__("Receivable"),"Sales Invoice"),order,text(__("Due Date"),row => dateText(row.due_date)),amount(__("Amount"),"amount"),amount(__("Settled"),"settled"),amount(__("Outstanding"),"outstanding")],
 		deliveries: [source(__("Delivery Note"),"Delivery Note"),order,date,amount(__("Unbilled Amount"),"amount")],
 		advances: [source(__("Payment Entry"),"Payment Entry"),date,amount(__("Received Amount"),"amount"),amount(__("Allocated"),"allocated"),amount(__("Available"),"available")],
-		transactions: [source(__("Source Document")),date,text(__("Description"),row => esc(row.description ? __(row.description) : dash)),amount(__("Amount"),"amount")],
+		transactions: [source(__("Source Document")),date,text(__("Description"),movement),amount(__("Amount"),"amount")],
 		orders: [source(__("Sales Order"),"Sales Order"),date,amount(__("Order Amount"),"amount"),text(__("Status"),row => esc(__(row.status || dash)))],
 	};
 	const columns = definitions[key];
 	const rows = data?.[key] || [];
+	if (key === "advances" && withLinks) {
+		columns.push({title:__("Applied Shipments"),cls:"cs-applications",cell:applications});
+	}
+	if (key === "transactions" && rows.some(row => row.reference_doctype && row.reference_name)) {
+		columns.splice(1,0,text(__("Related Document"),row => docLink(row.reference_doctype,row.reference_name)));
+	}
 	if (!rows.length) return `<p class="cs-empty">${esc(__("No entries for this period."))}</p>`;
 	// A turnover or order history can contain charges and credits of different types.
 	const sumFields = ["receivables","deliveries","advances"].includes(key);

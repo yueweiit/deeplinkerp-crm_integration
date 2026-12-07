@@ -56,7 +56,8 @@
 .cs-more[open] button { display: block; width: 100%; text-align: start; }
 .cs-empty, .cs-notice { margin: 12px 0; padding: 12px 9px; background: var(--cs-soft); border-radius: var(--border-radius, 5px); }
 .cs-empty, .cs-note, .cs-pagination, .cs-identity { color: var(--cs-muted); }
-.cs-unavailable { display: block; margin-top: 2px; color: var(--cs-muted); }
+.cs-unavailable, .cs-movement-type, .cs-application small { display: block; margin-top: 2px; color: var(--cs-muted); }
+.cs-application + .cs-application { margin-top: 5px; }
 .cs-pagination { margin-top: 14px; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .cs-pagination button + button { margin-inline-start: 5px; }
 .cs-detail-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; padding: 14px 0; gap: 10px; }
@@ -134,6 +135,7 @@ body:has(.cs-drawer.show):not(:has(.modal.show:not(.cs-drawer))) .modal-backdrop
 	.cs-ledger-table tbody, .cs-ledger-table tfoot { display: grid; }
 	.cs-ledger-table tr { border-bottom: 1px solid var(--cs-line); padding: 7px 3px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px 10px; }
 	.cs-ledger-table td { padding: 0; border: 0; }
+	.cs-ledger-table td.cs-applications { grid-column: 1 / -1; }
 	.cs-ledger-table td::before { content: attr(data-label); color: var(--cs-muted); display: block; font-size: 11px; }
 	.cs-ledger-table tfoot td:has(.cs-value:empty) { display: none; }
 }
