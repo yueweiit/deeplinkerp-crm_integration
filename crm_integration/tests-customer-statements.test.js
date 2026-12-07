@@ -642,6 +642,100 @@ test("balance pagination remembers the server cursors when one page contains onl
 	assert.equal(desk.loaded, 0);
 });
 
+test("default company entry replaces an empty archive with live balances while an explicit archive stays put", async () => {
+	const { ui, context } = fixture();
+	const { desk, results } = listDesk(ui);
+	delete desk.loadList;
+	const visits = [];
+	let route = ["customer-statements"];
+	context.frappe.get_route = () => route;
+	context.frappe.route_flags = {};
+	context.frappe.set_route = (...parts) => {
+		visits.push([parts.flat(), !!context.frappe.route_flags.replace_route]);
+	};
+	let balanceReads = 0;
+	context.frappe.call = async ({ method }) => {
+		if (method.endsWith("get_customer_balances")) {
+			balanceReads++;
+			return {
+				message: {
+					rows: [{ customer: "C-77", currency: "MXN", actual_due: 58 }],
+					has_more: false,
+				},
+			};
+		}
+		return { message: { items: [], total: 0, permissions: { read: true } } };
+	};
+	Object.assign(desk, {
+		listSequence: 0,
+		docSequence: 0,
+		detailSequence: 0,
+		listStatus() {},
+		setHeading() {},
+		renderFilters() {},
+	});
+	const visit = async (parts) => {
+		route = parts;
+		desk.show();
+		await new Promise((resolve) => setImmediate(resolve));
+	};
+	await visit(["customer-statements"]);
+	assert.deepEqual(visits, [[["customer-statements", "balances", "MX"], true]]);
+	assert.equal(balanceReads, 1);
+	await visit(["customer-statements", "balances", "MX"]);
+	assert.equal(balanceReads, 1);
+	assert.match(results(), /C-77/);
+	desk.dispatch({
+		target: { closest: () => ({ dataset: { action: "list-tab", key: "statements" } }) },
+	});
+	assert.deepEqual(visits.at(-1), [["customer-statements", "statements", "MX"], false]);
+	await visit(["customer-statements", "statements", "MX"]);
+	await visit(["customer-statements", "statements", "MX"]);
+	assert.equal(visits.length, 2);
+	assert.match(results(), /View Customer Balances/);
+	await visit(["customer-statements", "company", "MX Norte"]);
+	assert.deepEqual(visits.at(-1), [["customer-statements", "balances", "MX Norte"], true]);
+});
+
+test("company discovery only redirects on a successful unrestricted zero count for the current request", async () => {
+	const { ui, context, routes } = fixture();
+	const { desk } = listDesk(ui);
+	delete desk.loadList;
+	Object.assign(desk, { listSequence: 0, tab: "statements", listStatus() {}, renderRows() {} });
+	context.frappe.route_flags = {};
+	const empty = { items: [], total: 0, permissions: { read: true } };
+	for (const [filters, result] of [
+		[{}, { ...empty, items: [{ name: "CST-1" }], total: 1 }],
+		[{ query: "CST-1" }, empty],
+		[{ status: "Issued" }, empty],
+		[{ period: "custom" }, empty],
+		[{}, { ...empty, permissions: { read: false } }],
+		[{}, {}],
+		[{}, null],
+	]) {
+		desk.filters = { company: "MX", period: "all", ...filters };
+		context.frappe.call = async () => {
+			if (!result) throw Error("denied");
+			return { message: result };
+		};
+		await desk.loadList(true);
+	}
+	desk.filters = { company: "MX", period: "all" };
+	context.frappe.call = async ({ method }) => {
+		if (method.endsWith("get_customer_balances")) throw Error("Ledger inaccessible");
+		return { message: empty };
+	};
+	await desk.loadList(true);
+	let old;
+	context.frappe.call = () => new Promise((resolve) => (old = resolve));
+	const first = desk.loadList(true);
+	context.frappe.call = async () => ({ message: empty });
+	await desk.loadList();
+	old({ message: empty });
+	await first;
+	assert.deepEqual(routes, []);
+});
+
 test("advance details identify every applied shipment and preserve old customer previews", () => {
 	const { ui } = fixture();
 	const data = {
