@@ -1,0 +1,102 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Shipment Advance Use",
+ "module": "Crm Integration",
+ "engine": "InnoDB",
+ "autoname": "field:request_key",
+ "field_order": [
+  "request_key",
+  "company",
+  "customer",
+  "currency",
+  "posting_date",
+  "delivery_note",
+  "sales_order",
+  "payment_entry",
+  "amount",
+  "receipt_amount"
+ ],
+ "fields": [
+  {
+   "fieldname": "request_key",
+   "label": "Request ID",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "company",
+   "label": "Company",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "read_only": 1,
+   "options": "Company",
+   "search_index": 1
+  },
+  {
+   "fieldname": "customer",
+   "label": "Customer",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "read_only": 1,
+   "options": "Customer",
+   "search_index": 1
+  },
+  {
+   "fieldname": "currency",
+   "label": "Currency",
+   "fieldtype": "Link",
+   "reqd": 1,
+   "read_only": 1,
+   "options": "Currency"
+  },
+  {
+   "fieldname": "posting_date",
+   "label": "Application Date",
+   "fieldtype": "Date",
+   "reqd": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "delivery_note",
+   "label": "Delivery Note",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "label": "Sales Order",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "payment_entry",
+   "label": "Payment Entry",
+   "fieldtype": "Data",
+   "reqd": 1,
+   "read_only": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "amount",
+   "label": "Applied Amount",
+   "fieldtype": "Currency",
+   "reqd": 1,
+   "read_only": 1,
+   "options": "currency"
+  },
+  {
+   "fieldname": "receipt_amount",
+   "label": "Received Amount",
+   "fieldtype": "Currency",
+   "reqd": 1,
+   "read_only": 1,
+   "options": "currency"
+  }
+ ],
+ "permissions": []
+}

@@ -31,7 +31,7 @@ def render_statement(doc, language=None):
 			"statement": doc,
 			"data": data,
 			"lang": lang,
-			"t": lambda s: frappe._(s, lang=lang),
+			"t": lambda s: frappe._(s, lang=lang, context="Customer Account Statement"),
 			"money": money,
 		},
 	)

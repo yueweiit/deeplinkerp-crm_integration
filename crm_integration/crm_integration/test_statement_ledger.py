@@ -230,6 +230,89 @@ class TestStatementLedger(TestCase):
 		rows = financial([], [ple(pe, "P", pe, "P", -30)], sources=sources, payment_refs=refs)
 		self.assertEqual(rows["MXN"]["advances"][0]["available"], 30)
 
+	def test_linked_source_line_restrictions_apply_to_native_and_projected_reads(self):
+		for native in (False, True):
+			with (
+				self.subTest(native=native),
+				patch.object(frappe, "has_permission", return_value=native),
+				patch.object(ledger, "_require_fields"),
+				patch.object(frappe, "get_list", return_value=[D(name="I")]),
+				patch.object(frappe, "get_all", return_value=[D(name="I")]),
+				patch.object(frappe.db, "count", return_value=1),
+				patch.object(
+					ledger,
+					"get_user_permissions",
+					return_value={"Warehouse": [D(doc="Allowed", applicable_for=ledger.SI)]},
+				),
+				patch.object(frappe, "get_doc", return_value=D(name="I")),
+				patch.object(ledger, "has_user_permission", return_value=False),
+				self.assertRaises(frappe.PermissionError),
+			):
+				ledger._read_parents(ledger.SI, {"company": "C", "customer": "A"}, ["name"])
+
+	def test_fully_blocked_customer_does_not_leak_identity_or_stall_cursor(self):
+		def select(doctype, **options):
+			if doctype == "Customer":
+				return [D(name=c, customer_name=c) for c in "AB"]
+			if doctype == ledger.SO:
+				return [D(customer=c, currency="USD") for c in "AB"]
+			return []
+
+		def check(company, party=None):
+			if party == "A":
+				raise frappe.PermissionError
+
+		with (
+			patch.object(ledger, "require_context", side_effect=check),
+			patch.object(ledger, "get_user_permissions", return_value={}),
+			patch.object(frappe, "get_list", side_effect=select),
+			patch.object(frappe, "has_permission", return_value=True),
+			patch.object(ledger, "_book", return_value=({}, {}, {}, lambda c: 2)),
+		):
+			first = ledger.get_customer_balances("C", page_length=1)
+			second = ledger.get_customer_balances("C", start=first["next_start"], page_length=1)
+		self.assertEqual(first, dict(rows=[], has_more=True, next_start=1))
+		self.assertEqual(second["rows"][0]["customer"], "B")
+
+	def test_direct_order_allocation_takes_effect_on_its_reconciliation_date(self):
+		pe = ledger.PE
+		receipt = {(pe, "P"): D(payment_type="Receive", posting_date=JAN)}
+		ref = D(parent="P", reference_doctype=ledger.SO, reference_name="SO", allocated_amount=40)
+		for effective, available in ((date(2026, 3, 2), 100), (MAR, 60), (None, 60)):
+			with self.subTest(effective=effective):
+				ref.reconcile_effect_on = effective
+				rows = financial([], [ple(pe, "P", pe, "P", -100)], sources=receipt, payment_refs=[ref])
+				self.assertEqual(rows["MXN"]["advances"][0]["available"], available)
+
+	def test_incomplete_customer_does_not_hide_permitted_customers_or_next_page(self):
+		def select(doctype, **options):
+			if doctype == "Customer":
+				return [D(name=c, customer_name=c) for c in "ABC"]
+			if doctype == ledger.SO:
+				return [D(customer=c, currency="MXN") for c in "ABC"]
+			return []
+
+		for error in (frappe.PermissionError, ledger.StatementSourceMismatch):
+			with (
+				self.subTest(error=error),
+				patch.object(ledger, "require_context"),
+				patch.object(ledger, "get_user_permissions", return_value={}),
+				patch.object(frappe, "get_list", side_effect=select),
+				patch.object(frappe, "has_permission", return_value=True),
+				patch.object(
+					ledger,
+					"_book",
+					side_effect=[error(), ({}, {}, {}, lambda c: 2), ({}, {}, {}, lambda c: 2)],
+				),
+			):
+				page = ledger.get_customer_balances("MX", page_length=2)
+				more = ledger.get_customer_balances("MX", start=page["next_start"], page_length=2)
+				self.assertTrue(page["rows"][0]["unavailable"])
+				self.assertIsNone(page["rows"][0]["outstanding"])
+				self.assertEqual(page["rows"][1]["outstanding"], 0)
+				self.assertEqual(more["rows"][0]["customer"], "C")
+				self.assertFalse(more["has_more"])
+
 	def test_shipment_receipt_candidates_match_statement_and_exclude_journal_credits(self):
 		pe, je, si = ledger.PE, ledger.JE, ledger.SI
 		data = dict(
@@ -255,6 +338,7 @@ class TestStatementLedger(TestCase):
 			snapshot,
 			{
 				"overdue": [{"currency": "MXN", "amount": 100}],
+				"customer_balances": [{"currency": "MXN", "outstanding": 100, "overdue": 100, "advance": 35}],
 				"advances": [
 					{
 						"payment_entry": "P",

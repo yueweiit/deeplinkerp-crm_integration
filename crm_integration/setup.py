@@ -65,5 +65,7 @@ def sync_statement_sidebar():
 	if kept == items and link.label == "Customer Statements" and not link.child:
 		return
 	link.label, link.child = "Customer Statements", 0
+	for index, row in enumerate(kept, start=1):
+		row.idx = index
 	sidebar.set("items", kept)
 	sidebar.save(ignore_permissions=True)

@@ -7,7 +7,12 @@ from functools import lru_cache
 
 import frappe
 from frappe import _
-from frappe.permissions import get_allowed_docs_for_doctype, get_user_permissions
+from frappe.permissions import (
+	get_allowed_docs_for_doctype,
+	get_user_permissions,
+	has_controller_permissions,
+	has_user_permission,
+)
 from frappe.utils import flt, getdate, today
 
 from crm_integration.crm_integration.finance_release import readable_fields
@@ -29,8 +34,15 @@ def _denied():
 	)
 
 
+class StatementSourceMismatch(frappe.ValidationError):
+	pass
+
+
 def _incomplete():
-	frappe.throw(_("The source records for this statement do not reconcile. Ask Accounts to review them."))
+	frappe.throw(
+		_("The source records for this statement do not reconcile. Ask Accounts to review them."),
+		StatementSourceMismatch,
+	)
 
 
 def _require_fields(doctype, fields, parenttype=None):
@@ -45,32 +57,36 @@ def _read_parents(doctype, filters, fields):
 	to open Accounts' voucher. Respect explicit native record restrictions and
 	never sum a partially visible result. No raw document is returned by the API.
 	"""
-	if not frappe.has_permission(doctype, "read"):
-		if (
-			doctype not in (SI, DN, SO, PE, JE, PLE)
-			or not filters.get("company")
-			or not (filters.get("customer") or filters.get("party") or filters.get("name"))
-		):
-			_denied()
-		rows = frappe.get_all(
-			doctype, filters=filters, fields=fields, limit_page_length=0, order_by="name asc"
-		)
-		restrictions = get_user_permissions(frappe.session.user).get(doctype, [])
-		allowed = get_allowed_docs_for_doctype(restrictions, doctype)
-		if allowed and any(row.name not in allowed for row in rows):
-			_denied()
-		return rows
-	_require_fields(doctype, fields)
-	rows = frappe.get_list(doctype, filters=filters, fields=fields, limit_page_length=0, order_by="name asc")
-	if len(rows) != frappe.db.count(doctype, filters):
-		_denied()
-	# Frappe list conditions cover shares, roles and User Permissions. A custom
-	# document hook may impose a stricter rule than its list condition.
-	hooks = frappe.get_hooks("has_permission", {})
-	if (hooks.get(doctype) or hooks.get("*")) and any(
-		not frappe.has_permission(doctype, "read", doc=row.name) for row in rows
+	native_read = frappe.has_permission(doctype, "read")
+	if native_read:
+		_require_fields(doctype, fields)
+	elif (
+		doctype not in (SI, DN, SO, PE, JE, PLE)
+		or not filters.get("company")
+		or not (filters.get("customer") or filters.get("party") or filters.get("name"))
 	):
 		_denied()
+	select = frappe.get_list if native_read else frappe.get_all
+	rows = select(doctype, filters=filters, fields=fields, limit_page_length=0, order_by="name asc")
+	if native_read and len(rows) != frappe.db.count(doctype, filters):
+		_denied()
+
+	# Native lists do not evaluate controller rules or link permissions on every
+	# child line. Check them before projecting a customer's financial facts.
+	user = frappe.session.user
+	restrictions = get_user_permissions(user)
+	hooks = frappe.get_hooks("has_permission", {})
+	if (
+		hooks.get(doctype)
+		or hooks.get("*")
+		or any(get_allowed_docs_for_doctype(perms, doctype) for perms in restrictions.values())
+	):
+		for row in rows:
+			doc = frappe.get_doc(doctype, row.name)
+			if not has_user_permission(doc, user, ptype="read") or not has_controller_permissions(
+				doc, "read", user
+			):
+				_denied()
 	return rows
 
 
@@ -226,6 +242,12 @@ def _financial_rows(
 		payment = (PE, ref.parent)
 		amount = _number(ref.allocated_amount)
 		invoice_name = ref.reference_name
+		if (
+			ref.reference_doctype == SO
+			and ref.reconcile_effect_on
+			and getdate(ref.reconcile_effect_on) > cutoff
+		):
+			continue
 		future = ref.reference_doctype == SI and (
 			getdate(sources[SI, invoice_name].posting_date) > cutoff
 			or (ref.reconcile_effect_on and getdate(ref.reconcile_effect_on) > cutoff)
@@ -630,8 +652,16 @@ def get_shipment_financials(company, customer, as_of=None):
 	cutoff = getdate(as_of or today())
 	_invoices, data = _finance_data(company, customer, cutoff)
 	values = _financial_rows(**data, precision_for=_precision())
-	overdue, advances = [], []
+	overdue, advances, customer_balances = [], [], []
 	for currency, rows in sorted(values.items()):
+		customer_balances.append(
+			dict(
+				currency=currency,
+				outstanding=float(sum((_number(r["outstanding"]) for r in rows["receivables"]), ZERO)),
+				overdue=float(rows["overdue"]),
+				advance=float(sum((_number(r["available"]) for r in rows["advances"]), ZERO)),
+			)
+		)
 		if rows["overdue"] > 0:
 			overdue.append({"currency": currency, "amount": float(rows["overdue"])})
 		for advance in rows["advances"]:
@@ -644,11 +674,113 @@ def get_shipment_financials(company, customer, as_of=None):
 						posting_date=advance["date"],
 					)
 				)
-	return {"overdue": overdue, "advances": advances}
+	return {"overdue": overdue, "advances": advances, "customer_balances": customer_balances}
 
 
 def get_customer_overdue(company, customer, as_of=None):
 	return get_shipment_financials(company, customer, as_of)["overdue"]
+
+
+def record_advance_application(review, payment_entry, amount, request_key):
+	"""Append once in the same transaction as the native receipt allocation."""
+	doc = frappe.get_doc(
+		{
+			"doctype": "Customer Shipment Advance Use",
+			"name": request_key,
+			"request_key": request_key,
+			"company": review.company,
+			"customer": review.customer,
+			"currency": review.currency,
+			"posting_date": today(),
+			"delivery_note": review.delivery_note,
+			"sales_order": review.sales_order,
+			"payment_entry": payment_entry,
+			"amount": amount,
+			"receipt_amount": frappe.db.get_value(PE, payment_entry, "paid_amount"),
+		}
+	)
+	doc.db_insert()
+
+
+def _add_shipment_history(financial, company, customer, cutoff, notes, orders, precision):
+	# These non-cash events explain the sequence without changing posted AR or cash totals.
+	for note in notes:
+		financial[note.currency]["transactions"].append(
+			dict(
+				doctype=DN,
+				name=note.name,
+				date=getdate(note.posting_date).isoformat(),
+				description="Shipment Return" if note.is_return else "Shipment",
+				amount=flt(_face(note), precision(note.currency)),
+				is_cash_movement=False,
+			)
+		)
+	uses = frappe.get_all(
+		"Customer Shipment Advance Use",
+		filters=dict(company=company, customer=customer, posting_date=["<=", cutoff]),
+		fields=[
+			"payment_entry",
+			"delivery_note",
+			"sales_order",
+			"currency",
+			"posting_date",
+			"amount",
+			"receipt_amount",
+		],
+		order_by="posting_date, creation, name",
+		limit_page_length=0,
+	)
+	if not uses:
+		return
+	# Enforce the same per-voucher restrictions as the rest of the statement, including draft DNs.
+	receipt_ids = {u.payment_entry for u in uses}
+	receipts = _read_parents(
+		PE,
+		dict(company=company, party_type="Customer", party=customer, name=["in", sorted(receipt_ids)]),
+		["name", "posting_date"],
+	)
+	receipt_dates = {r.name: getdate(r.posting_date).isoformat() for r in receipts}
+	note_ids = {u.delivery_note for u in uses}
+	_read_parents(DN, dict(company=company, customer=customer, name=["in", sorted(note_ids)]), ["name"])
+	order_ids = {u.sales_order for u in uses} - orders
+	if order_ids:
+		_read_parents(SO, dict(company=company, customer=customer, name=["in", sorted(order_ids)]), ["name"])
+	advances = {
+		(cur, entry["name"]): entry
+		for cur, bucket in financial.items()
+		for entry in bucket["advances"]
+		if entry["doctype"] == PE
+	}
+	for use in uses:
+		bucket = financial[use.currency]
+		key = (use.currency, use.payment_entry)
+		if key not in advances:
+			row = dict(
+				doctype=PE,
+				name=use.payment_entry,
+				date=receipt_dates.get(use.payment_entry),
+				amount=use.receipt_amount,
+				allocated=use.receipt_amount,
+				available=0,
+			)
+			advances[key] = row
+			bucket["advances"].append(row)
+		when = getdate(use.posting_date).isoformat()
+		advances[key].setdefault("applications", []).append(
+			dict(date=when, amount=use.amount, delivery_note=use.delivery_note, sales_order=use.sales_order)
+		)
+		bucket["transactions"].append(
+			dict(
+				doctype=PE,
+				name=use.payment_entry,
+				date=when,
+				description="Advance Applied",
+				reference_doctype=DN,
+				reference_name=use.delivery_note,
+				amount=use.amount,
+				is_cash_movement=False,
+			)
+		)
 
 
 def _book(company, customer, cutoff):
@@ -670,7 +802,17 @@ def _book(company, customer, cutoff):
 	notes = _read_parents(
 		DN,
 		{**filters, "posting_date": ["<=", cutoff]},
-		["name", "posting_date", "posting_time", "currency", "is_return", "return_against"],
+		[
+			"name",
+			"posting_date",
+			"posting_time",
+			"currency",
+			"is_return",
+			"return_against",
+			"grand_total",
+			"rounding_adjustment",
+			"rounded_total",
+		],
 	)
 	visible_orders = {doc.name for doc in orders}
 	delivery_items = _children(
@@ -707,6 +849,7 @@ def _book(company, customer, cutoff):
 		invoice_orders={name: sorted(names) for name, names in links.items()},
 		precision_for=precision,
 	)
+	_add_shipment_history(financial, company, customer, cutoff, notes, visible_orders, precision)
 	deliveries = _unbilled_rows(
 		{doc.name: doc for doc in notes},
 		delivery_items,
@@ -756,7 +899,10 @@ def _statement(company, customer, currency, start, end, book):
 		deliveries=open_deliveries,
 		advances=advances,
 		orders=orders.get(currency, []),
-		transactions=[row for row in data["transactions"] if start <= row["date"] <= end],
+		transactions=sorted(
+			(row for row in data["transactions"] if start <= row["date"] <= end),
+			key=lambda row: (row["date"], row["name"]),
+		),
 	)
 
 
@@ -833,10 +979,28 @@ def get_customer_balances(company, customer=None, currency=None, start=0, page_l
 				pairs.add((row[party], row[denomination]))
 	page = sorted(pair for pair in pairs if pair[0] in names)[start : start + page_length + 1]
 	rows, books = [], {}
+	hidden = set()
 	for party, denomination in page[:page_length]:
+		if party in hidden:
+			continue
 		if party not in books:
-			require_context(company, party)
-			books[party] = _book(company, party, cutoff)
-		totals = _statement(company, party, denomination, cutoff, cutoff, books[party])["totals"]
-		rows.append(dict(customer=party, customer_name=names[party], currency=denomination, **totals))
-	return dict(rows=rows, has_more=len(page) > page_length, next_start=start + len(rows))
+			mute_before = frappe.flags.mute_messages
+			try:
+				frappe.flags.mute_messages = True
+				try:
+					require_context(company, party)
+				except frappe.PermissionError:
+					hidden.add(party)
+					continue
+				books[party] = _book(company, party, cutoff)
+			except frappe.PermissionError, StatementSourceMismatch:
+				books[party] = None
+			finally:
+				frappe.flags.mute_messages = mute_before
+		row = dict(customer=party, customer_name=names[party], currency=denomination)
+		if books[party] is None:
+			row.update(unavailable=True, outstanding=None, overdue=None, unbilled=None, advance=None)
+		else:
+			row.update(_statement(company, party, denomination, cutoff, cutoff, books[party])["totals"])
+		rows.append(row)
+	return dict(rows=rows, has_more=len(page) > page_length, next_start=start + min(len(page), page_length))

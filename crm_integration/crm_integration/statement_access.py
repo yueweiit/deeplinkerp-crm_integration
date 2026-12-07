@@ -44,9 +44,16 @@ def list_conditions(user=None, **kwargs):
 		return ""
 	statement = frappe.qb.DocType(DOCTYPE)
 	conditions = []
+	restrictions = get_user_permissions(user)
 	for fieldname, master in (("company", "Company"), ("customer", "Customer")):
+		allowed = get_allowed_docs_for_doctype(restrictions.get(master, []), DOCTYPE)
 		query = frappe.qb.get_query(
-			master, fields=["name"], order_by=None, ignore_permissions=False, user=user
+			master,
+			fields=["name"],
+			filters={"name": ["in", allowed]} if allowed else {},
+			order_by=None,
+			ignore_permissions=False,
+			user=user,
 		)
 		conditions.append(statement[fieldname].isin(query))
 	quote = '"' if frappe.db.db_type == "postgres" else "`"

@@ -141,6 +141,23 @@ class TestStatementLifecycle(IntegrationTestCase):
 		with self.assertRaises(frappe.ValidationError):
 			doc.delete()
 
+	def test_native_selling_sidebar_keeps_the_statement_next_to_sales_order(self):
+		from crm_integration.setup import sync_statement_sidebar
+
+		def items():
+			return frappe.get_doc("Workspace Sidebar", "Selling").items
+
+		other = [row.name for row in items() if row.link_to != "customer-statements"]
+		sync_statement_sidebar()
+		rows = items()
+		anchor = next(row for row in rows if row.link_to == "Sales Order" and not row.child)
+		target = [row for row in rows if row.link_to == "customer-statements"]
+		self.assertEqual([row.idx for row in target], [anchor.idx + 1])
+		self.assertEqual([row.name for row in rows if row.link_to != "customer-statements"], other)
+		stamp = frappe.db.get_value("Workspace Sidebar", "Selling", "modified")
+		sync_statement_sidebar()
+		self.assertEqual(frappe.db.get_value("Workspace Sidebar", "Selling", "modified"), stamp)
+
 	def test_list_search_count_and_company_customer_permissions(self):
 		first, second = self.draft(), self.draft()
 		results = api.list_statements(self.company, self.customer, "Draft", *self.args[-2:], page_length=1)
