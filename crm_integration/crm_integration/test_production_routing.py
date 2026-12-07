@@ -142,7 +142,7 @@ class TestProductSourceRouting(UnitTestCase):
 					patch.object(flow, "enqueue_sales_order_status_to_crm") as crm_queue,
 					patch.object(flow, "enqueue_mes_sales_order_status_callback"),
 				):
-					flow.reconcile_final_payment(doc.name)
+					flow.record_shipment_release_milestone(doc)
 				set_status.assert_called_once_with(doc, flow.DELIVERABLE)
 				self.assertEqual(crm_queue.call_count, expected_calls)
 
@@ -158,7 +158,7 @@ class TestProductSourceRouting(UnitTestCase):
 			patch.object(flow, "enqueue_sales_order_status_to_crm") as crm_queue,
 			self.assertRaises(frappe.ValidationError),
 		):
-			flow.reconcile_final_payment(doc.name)
+			flow.record_shipment_release_milestone(doc)
 		set_status.assert_not_called(); crm_queue.assert_not_called()
 
 	def test_old_queued_e5_for_trade_requires_confirmed_finance_approval(self):

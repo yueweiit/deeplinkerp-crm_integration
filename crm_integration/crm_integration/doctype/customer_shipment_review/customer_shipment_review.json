@@ -1,0 +1,132 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Shipment Review",
+ "module": "Crm Integration",
+ "engine": "InnoDB",
+ "field_order": [
+  "review_key",
+  "company",
+  "customer",
+  "delivery_note",
+  "sales_order",
+  "currency",
+  "review_status",
+  "mode",
+  "terms_source",
+  "shipment_amount",
+  "required_amount",
+  "approved_fingerprint",
+  "approved_by",
+  "approved_at",
+  "last_application",
+  "allocations"
+ ],
+ "fields": [
+  {
+   "fieldname": "review_key",
+   "fieldtype": "Data",
+   "label": "Review Key",
+   "unique": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "company",
+   "fieldtype": "Link",
+   "label": "Company",
+   "options": "Company",
+   "reqd": 1
+  },
+  {
+   "fieldname": "customer",
+   "fieldtype": "Link",
+   "label": "Customer",
+   "options": "Customer",
+   "reqd": 1
+  },
+  {
+   "fieldname": "delivery_note",
+   "fieldtype": "Data",
+   "label": "Delivery Note",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "sales_order",
+   "fieldtype": "Link",
+   "label": "Sales Order",
+   "options": "Sales Order",
+   "reqd": 1,
+   "search_index": 1
+  },
+  {
+   "fieldname": "currency",
+   "fieldtype": "Link",
+   "label": "Currency",
+   "options": "Currency",
+   "reqd": 1
+  },
+  {
+   "fieldname": "review_status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Pending\nReleased\nVoided",
+   "default": "Pending",
+   "reqd": 1
+  },
+  {
+   "fieldname": "mode",
+   "fieldtype": "Select",
+   "label": "Payment Terms Mode",
+   "options": "\nCash\nCredit\nMixed"
+  },
+  {
+   "fieldname": "terms_source",
+   "fieldtype": "Data",
+   "label": "Payment Terms Source"
+  },
+  {
+   "fieldname": "shipment_amount",
+   "fieldtype": "Currency",
+   "label": "Shipment Amount",
+   "options": "currency"
+  },
+  {
+   "fieldname": "required_amount",
+   "fieldtype": "Currency",
+   "label": "Required Before Delivery",
+   "options": "currency"
+  },
+  {
+   "fieldname": "approved_fingerprint",
+   "fieldtype": "Data",
+   "label": "Approved Shipment Fingerprint",
+   "length": 64
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "label": "Approved By",
+   "options": "User"
+  },
+  {
+   "fieldname": "approved_at",
+   "fieldtype": "Datetime",
+   "label": "Approved At"
+  },
+  {
+   "fieldname": "last_application",
+   "fieldtype": "Data",
+   "label": "Last Advance Application",
+   "length": 64
+  },
+  {
+   "fieldname": "allocations",
+   "fieldtype": "Table",
+   "label": "Receipt Allocations",
+   "options": "Customer Shipment Allocation"
+  }
+ ],
+ "permissions": [],
+ "autoname": "field:review_key",
+ "track_changes": 1
+}

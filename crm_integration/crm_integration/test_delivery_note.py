@@ -661,6 +661,7 @@ class TestCRMNativeShipment(UnitTestCase):
 		doc.docstatus = 0
 		doc.submit.side_effect = RuntimeError("native accounting period closed")
 		with (
+			patch.object(shipment, "pending_shipment_finance", return_value=None) as review,
 			patch.object(shipment, "get_crm_shipment_sales_order", return_value=self.order()),
 			patch.object(shipment, "is_crm_integration_enabled", return_value=True),
 			patch.object(shipment, "create_crm_log"), patch.object(shipment, "update_crm_log"),
@@ -679,6 +680,13 @@ class TestCRMNativeShipment(UnitTestCase):
 			patch.object(frappe.db, "rollback") as rollback,
 			patch.object(frappe.db, "commit") as commit,
 		):
+			# An authenticated historical event with valid preview hashes first leaves a real draft for review.
+			review.return_value = {"status": "pending_finance", "stock_updated": False}
+			self.assertEqual(shipment.create_and_submit_delivery_note_from_crm(payload), review.return_value)
+			doc.submit.assert_not_called()
+			supplement.assert_not_called()
+			mapping.reset_mock()
+			review.return_value = None
 			with self.assertRaisesRegex(RuntimeError, "native accounting period closed"):
 				shipment.create_and_submit_delivery_note_from_crm(payload)
 		mapping.assert_called_once()
