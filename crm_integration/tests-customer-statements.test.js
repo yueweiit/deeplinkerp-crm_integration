@@ -315,3 +315,18 @@ test("non-cash shipment activity links both documents without adding the movemen
 	assert.match(html,/href="\/desk\/payment-entry\/PE-8"/);assert.match(html,/href="\/desk\/delivery-note\/DN-2"/);
 	assert.equal((html.match(/Non-cash movement/g)||[]).length,2);assert.match(html,/200\.00/);assert.doesNotMatch(html,/<tfoot>/);
 });
+
+test("the shipment review displays independently verified receivables, overdue balance and advances per currency", () => {
+	const {ui}=fixture();
+	const panel=Object.create(ui.ShipmentPanel.prototype);
+	Object.assign(panel,{scope:{source:"Delivery Note"},drafts:[],delivery:"DN-1",order:"SO-1",root:{innerHTML:""},updateProposal(){},
+		review:{delivery_note:"DN-1",sales_order:"SO-1",currency:"MXN",mode:"Cash",released:true,shipment_amount:100,required_before_delivery:100,received_amount:100,
+			customer_balances:[{currency:"MXN",outstanding:900,overdue:25,advance:80},{currency:"USD",outstanding:50,overdue:0,advance:null}],
+			overdue:[{currency:"MXN",amount:25}]}});
+	panel.render();const html=panel.root.innerHTML;
+	assert.match(html,/Customer Balances/);assert.match(html,/Outstanding Receivables/);assert.match(html,/Available Advances/);
+	assert.match(html,/USD/);assert.match(html,/900\.00/);assert.match(html,/80\.00/);assert.match(html,/50\.00/);
+	assert.equal((html.match(/25\.00/g)||[]).length,1);
+	assert.doesNotMatch(html,/950\.00/);
+	panel.review.customer_balances=undefined;panel.render();assert.match(panel.root.innerHTML,/25\.00 MXN/);
+});

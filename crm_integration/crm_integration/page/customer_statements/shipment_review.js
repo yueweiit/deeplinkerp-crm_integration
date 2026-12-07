@@ -82,7 +82,7 @@ class ShipmentPanel {
 			${btn("apply",__("Apply Advance"),{style:"btn-default",disabled:true})}</div>` : "";
 		const released = r.released ? `<span class="indicator-pill green">${esc(__("Released"))}</span>` : btn("release",__("Release Shipment"),{style:"btn-primary",disabled:true});
 		const metric = (title,value,attr = "") => `<div><dt>${esc(title)}</dt><dd ${attr}>${money(value,r.currency)}</dd></div>`;
-		const overdue = (r.overdue || []).map(p => `${money(p.amount,p.currency)} ${esc(p.currency)}`).join(" · ");
+		const balances = this.customerBalances(r);
 		const bound = (r.allocations || []).map(a => `${link("Payment Entry",a.payment_entry)} · ${money(a.amount,r.currency)} ${esc(r.currency)}`).join(", ");
 		this.root.innerHTML = heading + `<div class="cs-ship-policy">${mode}<span>${esc(r.currency)}</span>${released}</div>
 			<dl class="cs-metrics cs-ship-amounts">${metric(__("Shipment Amount",null,"Customer Shipment Review"),r.shipment_amount)}
@@ -90,10 +90,23 @@ class ShipmentPanel {
 				${metric(__("Received for Shipment"),r.received_amount)}
 				${metric(__("Due After Application"),r.remaining_amount,'data-value="remaining"')}</dl>
 			${controls}${bound ? `<p class="cs-note">${esc(__("Applied Receipts"))} · ${bound}</p>` : ""}
-			${overdue ? `<p class="cs-note cs-overdue">${esc(__("Overdue Receivables"))} · ${overdue}</p>` : ""}
+			${balances}
 			<p class="cs-note cs-reason" data-reason></p><p class="cs-notice cs-shipment-notice" role="status" hidden></p>`;
 		this.updateProposal();
 		if (this.busy) this.setBusy(true);
+	}
+	customerBalances(review) {
+		if (!review.customer_balances?.length) {
+			const overdue = (review.overdue || []).map(row => `${money(row.amount,row.currency)} ${esc(row.currency)}`).join(" · ");
+			return overdue ? `<p class="cs-note cs-overdue">${esc(__("Overdue Receivables"))} · ${overdue}</p>` : "";
+		}
+		const rows = review.customer_balances.map(row => {
+			const figure = (title, field) => `<span>${esc(title)} <b>${money(row[field],row.currency,row.precision)}</b></span>`;
+			return `<div class="cs-ship-currency"><strong>${esc(row.currency)}</strong>
+				${figure(__("Outstanding Receivables"),"outstanding")}${figure(__("Of Which Overdue"),"overdue")}
+				${figure(__("Available Advances"),"advance")}</div>`;
+		});
+		return `<div class="cs-ship-balances"><span>${esc(__("Customer Balances"))}</span>${rows.join("")}</div>`;
 	}
 	selectedMode(review) {
 		const choice = this.proposedMode;

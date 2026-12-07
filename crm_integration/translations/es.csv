@@ -805,3 +805,11 @@ Advance Applied,Aplicación de anticipo,Customer Account Statement
 Shipment Amount,Importe de esta entrega,Customer Shipment Review
 另一笔发货核款正在更新收款或订单，请刷新后重试。,Otra revisión de entrega está actualizando el cobro o el pedido. Actualice la página y vuelva a intentarlo.
 收款账户与订单币种不一致，请先在原生单据确认。,La moneda de la cuenta de cobro difiere de la del pedido. Revise el documento de origen.
+Shipment advance history is read-only.,El historial de anticipos aplicados a entregas es de solo lectura.
+Application Date,Fecha de aplicación
+Customer Shipment Advance Use,Aplicación de anticipo a una entrega
+Request ID,ID de solicitud
+本批出库已完成财务放行。,Finanzas ya autorizó esta entrega.
+请先保存本次发货草稿，再选择具体出库单核款。,Guarde el borrador de esta entrega y seleccione el documento para verificar el cobro.
+销售出库草稿待本批财务放行。财务确认后请重新预览并重试本事件。,El borrador de entrega está pendiente de la autorización de Finanzas. Una vez autorizado vuelva a generar la vista previa y reintente el evento.
+销售订单当前流程尚未允许发货。,El estado actual del pedido de venta todavía no permite la entrega.

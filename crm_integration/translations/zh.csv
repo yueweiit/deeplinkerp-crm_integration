@@ -473,3 +473,11 @@ Advance Applied,抵用预收款,Customer Account Statement
 Shipment Amount,本批发货金额,Customer Shipment Review
 另一笔发货核款正在更新收款或订单，请刷新后重试。,另一笔发货核款正在更新收款或订单，请刷新后重试。
 收款账户与订单币种不一致，请先在原生单据确认。,收款账户与订单币种不一致，请先在原生单据确认。
+Shipment advance history is read-only.,发货预收款抵用记录仅供查阅。
+Application Date,抵用日期
+Customer Shipment Advance Use,客户发货预收款抵用记录
+Request ID,请求编号
+本批出库已完成财务放行。,本批出库已完成财务放行。
+请先保存本次发货草稿，再选择具体出库单核款。,请先保存本次发货草稿，再选择具体出库单核款。
+销售出库草稿待本批财务放行。财务确认后请重新预览并重试本事件。,销售出库草稿待本批财务放行。财务确认后请重新预览并重试本事件。
+销售订单当前流程尚未允许发货。,销售订单当前流程尚未允许发货。
