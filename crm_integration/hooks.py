@@ -160,6 +160,7 @@ after_migrate = "crm_integration.setup.after_migrate"
 # Hook on document methods and events
 
 doc_events = {
+	"Workspace Sidebar": {"before_save": "crm_integration.setup.ensure_statement_sidebar_link"},
 	"Company": {"validate": "crm_integration.crm_integration.production_routing.validate_company_direct_products"},
 	"Work Order": {"validate": "crm_integration.crm_integration.finance_release.validate_production_sources"},
 	"Production Plan": {"validate": "crm_integration.crm_integration.finance_release.validate_production_sources"},

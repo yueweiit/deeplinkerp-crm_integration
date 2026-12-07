@@ -6,6 +6,7 @@ class CustomerShipmentReview(Document):
 
 	def validate(self):
 		from crm_integration.crm_integration.shipment_statement import check_service_write
+
 		check_service_write(self)
 
 	on_trash = validate

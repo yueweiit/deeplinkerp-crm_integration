@@ -769,6 +769,6 @@ Application Date,Fecha de aplicación
 Customer Shipment Advance Use,Aplicación de anticipo a una entrega
 Request ID,ID de solicitud
 本批出库已完成财务放行。,Finanzas ya autorizó esta entrega.
-请先保存本次发货草稿，再选择具体出库单核款。,Guarde el borrador de esta entrega y seleccione el documento para verificar el cobro.
+请保存本次发货草稿后选择需核款的出库单。,Guarde el borrador de esta entrega y seleccione el documento para verificar el cobro.
 销售出库草稿待本批财务放行。财务确认后请重新预览并重试本事件。,El borrador de entrega está pendiente de la autorización de Finanzas. Una vez autorizado vuelva a generar la vista previa y reintente el evento.
 销售订单当前流程尚未允许发货。,El estado actual del pedido de venta todavía no permite la entrega.
