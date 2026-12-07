@@ -5,6 +5,44 @@ const finance=require("./public/js/finance_release.js");
 test("only explicitly eligible orders reach the manual confirmation",()=>{
  assert.deepEqual(finance.eligibleNames([{name:"A",can_release:true},{name:"B",can_release:false},{name:"C"}]),["A"]);
 });
+
+test("zero-amount orders display the server reason and stay out of the confirmation", () => {
+ const reason = "ERP 订单金额为零，无法推送 MES。";
+ const zero = { name: "SO-ZERO", can_release: false, reason_code: "ZERO_ORDER_TOTAL", reason, grand_total: 0, currency: "MXN", sync_status: "Failed" };
+ const eligible = { name: "SO-POSITIVE", can_release: true };
+ assert.deepEqual(finance.eligibleNames([zero, eligible]), ["SO-POSITIVE"]);
+ const drawer = finance.rowsHTML([zero]);
+ assert.match(drawer, /SO-ZERO/);
+ assert.match(drawer, /0\.00 MXN/);
+ assert.match(drawer, /ERP 订单金额为零，无法推送 MES/);
+});
+
+test("a fresh amount and permission review supersede an older zero-total batch result", () => {
+ const result = { name: "SO-ZERO", state: "failed", reason_code: "ZERO_ORDER_TOTAL", message: "ERP 订单金额为零，无法推送 MES。" };
+ const corrected = { name: result.name, can_release: true, grand_total: 150 };
+ const restricted = { name: result.name, can_release: false, reason: "无权读取放行所需的订单字段。" };
+ const blocked = { name: result.name, can_release: false, reason: "请联系集成管理员核对 CRM/MES 状态和订单撤回资格。" };
+ for (const [row, label] of [
+  [corrected, "待人工确认允许生产"],
+  [{...corrected, sync_status: "Failed", sync_error: { code: result.reason_code, message: "上次放行因订单金额为零被拦截。" }}, "待人工确认允许生产"],
+  [restricted, restricted.reason],
+  [blocked, blocked.reason],
+ ]) {
+  finance.reconcileResults([result], [row]);
+  assert.equal(finance.stateLabel(row), label);
+ }
+ assert.deepEqual(finance.retryNames([result]), [result.name]);
+});
+
+test("the drawer shows the ERP rounded amount and exact field precision", () => {
+ const row = { name: "SO-1", currency: "MXN" };
+ assert.match(finance.rowsHTML([{...row, grand_total: 0.004, grand_total_at_precision: 0.004, grand_total_precision: 3}]), /0\.004 MXN/);
+ const zero = finance.rowsHTML([{...row, grand_total: 0.005, grand_total_at_precision: 0, grand_total_precision: 2}]);
+ assert.match(zero, /0\.00 MXN/);
+ assert.doesNotMatch(zero, /0\.01 MXN/);
+ assert.match(finance.rowsHTML([{...row, grand_total: 10, grand_total_at_precision: 10, grand_total_precision: 0}]), />10 MXN</);
+ assert.match(finance.rowsHTML([row]), /<td>—<\/td>/);
+});
 test("partial batches retry only failed orders, never pending or uncertain responses",()=>{
  assert.deepEqual(finance.retryNames([{name:"A",state:"processing"},{name:"B",state:"failed"},{name:"C",state:"unknown"}]),["B"]);
 });

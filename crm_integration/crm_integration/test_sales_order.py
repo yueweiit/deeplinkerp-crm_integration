@@ -87,7 +87,7 @@ class TestCRMShipmentStatusPushSwitch(UnitTestCase):
 
 class TestMESSalesOrderPayload(UnitTestCase):
 	def test_connection_failure_records_failed_mes_log_without_http_response(self):
-		order = frappe._dict(name="SO-001")
+		order = frappe._dict(name="SO-001", grand_total=150, precision=lambda field: 2)
 		log = frappe._dict(name="MES-LOG-001")
 		services = frappe._dict(create_log=MagicMock(return_value=log), update_log=MagicMock())
 
@@ -99,10 +99,11 @@ class TestMESSalesOrderPayload(UnitTestCase):
 			patch("crm_integration.crm_integration.sales_order.requests.post", side_effect=RequestsConnectionError("connection refused")),
 			patch.object(frappe.db, "commit") as commit,
 			patch.object(frappe, "log_error"),
-			self.assertRaisesRegex(frappe.ValidationError, "MES 销售订单推送失败"),
+			self.assertRaises(frappe.ValidationError) as failure,
 		):
 			push_sales_order_to_mes(order)
 
+		self.assertEqual(str(failure.exception), frappe._("MES 销售订单推送失败：{0}").format("connection refused"))
 		services.update_log.assert_called_once()
 		self.assertEqual(services.update_log.call_args.args, (log,))
 		self.assertEqual(services.update_log.call_args.kwargs["status"], "Failed")
@@ -185,8 +186,8 @@ class TestSalesOrderPermissions(UnitTestCase):
 		self.enterContext(patch.object(crm_sales_order, "is_job_enqueued", return_value=False))
 		self.enterContext(patch("crm_integration.crm_integration.sales_order.now", return_value="2026-10-26 00:00:00"))
 		self.enterContext(patch("crm_integration.crm_integration.production_routing.get_company_direct_product_prefixes", return_value=frozenset({"NSF"})))
-		def scoped_read(name):
-			doc = frappe.get_doc("Sales Order", name)
+		def scoped_read(name, *, for_update=False):
+			doc = frappe.get_doc("Sales Order", name, for_update=for_update)
 			doc.check_permission("read")
 			return doc
 		self.enterContext(patch("crm_integration.crm_integration.finance_release.read_order", side_effect=scoped_read))
@@ -449,6 +450,8 @@ class TestSalesOrderPermissions(UnitTestCase):
 			) as push_status,
 			patch("crm_integration.crm_integration.sales_order.push_sales_order_to_mes", return_value={"success": True}) as push_mes,
 			patch("crm_integration.crm_integration.sales_order.set_process_status") as set_status,
+			patch.object(frappe, "get_doc", return_value=doc),
+			patch.object(frappe.db, "commit"),
 		):
 			operations.attach_mock(push_status, "push_status")
 			operations.attach_mock(push_mes, "push_mes")
@@ -502,6 +505,8 @@ class TestSalesOrderPermissions(UnitTestCase):
 			custom_process_status=DEPOSIT_CONFIRMATION_PROCESSING,
 			custom_crm_production_started=0,
 			custom_crm_production_milestone="NOT_STARTED",
+			grand_total=150,
+			precision=lambda field: 2,
 		)
 
 		def db_set(field, value=None, **kwargs):
@@ -515,6 +520,7 @@ class TestSalesOrderPermissions(UnitTestCase):
 			patch("crm_integration.crm_integration.sales_order.push_sales_order_status_to_crm") as push_crm,
 			patch("crm_integration.crm_integration.sales_order.push_sales_order_to_mes", side_effect=RuntimeError("MES 401")),
 			patch("crm_integration.crm_integration.sales_order.set_process_status") as set_status,
+			patch.object(frappe, "get_doc", return_value=doc),
 			patch.object(frappe.db, "commit") as commit,
 			self.assertRaisesRegex(RuntimeError, "MES 401"),
 		):
@@ -571,10 +577,12 @@ class TestSalesOrderPermissions(UnitTestCase):
 		doc = MagicMock()
 		doc.name = "SO-001"
 		doc.docstatus = 1
+		doc.precision.return_value = 2
 		doc.get.side_effect = lambda field: {
 			"company": "Test Company",
 			"custom_crm_order_no": "CRM-001",
 			"custom_process_status": process_status,
 			"status": "To Deliver and Bill",
+			"grand_total": 150,
 		}.get(field)
 		return doc

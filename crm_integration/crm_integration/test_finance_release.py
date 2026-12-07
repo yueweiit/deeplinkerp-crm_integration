@@ -12,18 +12,88 @@ class TestFinanceRelease(UnitTestCase):
 		super().setUp()
 		self.enterContext(patch("crm_integration.crm_integration.production_routing.get_company_direct_product_prefixes", return_value=frozenset({"NSF"})))
 		self.doc = frappe._dict(doctype="Sales Order", name="SO-1", company="MX", customer="C-1", custom_crm_order_no="CRM-1", docstatus=1,
-			status="To Deliver and Bill", custom_process_status=release.PENDING)
-		self.enterContext(patch.object(release, "readable_fields", return_value={"company", "customer", "custom_process_status", "references", "party_type", "party", "payment_type", "posting_date", "paid_from_account_currency", "paid_to_account_currency", "reference_doctype", "reference_name", "allocated_amount"}))
+			status="To Deliver and Bill", custom_process_status=release.PENDING, custom_crm_production_milestone="NOT_STARTED",
+			grand_total=150, advance_paid=0, precision=lambda field: 2)
+		self.enterContext(patch.object(release, "readable_fields", return_value={"company", "customer", "custom_process_status", "grand_total", "references", "party_type", "party", "payment_type", "posting_date", "paid_from_account_currency", "paid_to_account_currency", "reference_doctype", "reference_name", "allocated_amount"}))
 		self.enterContext(patch.object(release, "has_release_permission", return_value=True))
 		self.enterContext(patch.object(release, "is_crm_integration_enabled", return_value=True))
 		self.enterContext(patch.object(frappe.db, "exists", return_value=False))
 		self.enterContext(patch.object(frappe, "get_all", return_value=[]))
 
 	def test_manual_authorization_does_not_require_a_recorded_deposit(self):
+		self.doc["items"] = [frappe._dict(item_code="FREE-SAMPLE", qty=1, rate=0)]
 		review = release.review_order(self.doc)
 		self.assertTrue(review["can_release"])
 		self.assertEqual(review["receipts"], [])
 		self.assertNotIn("required_deposit", review)
+
+	def test_mes_release_review_blocks_zero_at_order_precision(self):
+		self.doc.advance_paid = 10
+		for total in (0, 0.004):
+			with self.subTest(total=total):
+				self.doc.grand_total = total
+				review = release.review_order(self.doc)
+				self.assertFalse(review["can_release"])
+				self.assertEqual(review["reason_code"], flow.ZERO_ORDER_TOTAL)
+				self.assertEqual(review["reason"], flow.zero_order_total_message(self.doc))
+				self.assertEqual(review["grand_total"], total)
+				self.assertEqual(review["grand_total_at_precision"], 0)
+				self.assertEqual(review["grand_total_precision"], 2)
+		self.doc.grand_total = 0.01
+		self.assertTrue(release.review_order(self.doc)["can_release"])
+		self.doc.grand_total = 0.004
+		self.doc.precision = lambda field: 3
+		review = release.review_order(self.doc)
+		self.assertTrue(review["can_release"])
+		self.assertEqual(review["grand_total_precision"], 3)
+		self.assertEqual(review["grand_total_at_precision"], 0.004)
+
+	def test_zero_total_guidance_follows_the_recorded_production_state(self):
+		self.doc.grand_total = 0
+		message = frappe._("ERP 订单金额为零，无法推送 MES。请在 CRM 核对修订资格。可以修订时，请更正单价并同步到 ERP，再点击「允许生产」。")
+		self.assertEqual(release.review_order(self.doc)["reason"], message)
+		for milestone, started in (("ATTEMPTED", 0), ("REACHED", 0), ("NOT_STARTED", 1), (None, 0)):
+			with self.subTest(milestone=milestone, started=started):
+				self.doc.custom_crm_production_milestone = milestone
+				self.doc.custom_crm_production_started = started
+				message = frappe._("ERP 订单金额为零，无法推送 MES。请联系集成管理员核对 CRM/MES 状态和订单撤回资格。")
+				self.assertEqual(release.review_order(self.doc)["reason"], message)
+
+	def test_without_amount_read_permission_mes_review_and_batch_do_not_depend_on_the_total(self):
+		with (
+			patch.object(release, "readable_fields", return_value={"company", "customer", "custom_process_status"}),
+			patch.object(release, "read_order", return_value=self.doc),
+			patch.object(flow, "is_crm_integration_enabled", return_value=True),
+			patch.object(flow, "is_job_enqueued", return_value=False),
+			patch.object(flow, "create_crm_log") as audit,
+			patch.object(flow, "enqueue_confirm_deposit_and_push_to_mes") as enqueue,
+			patch.object(frappe.db, "commit") as commit,
+			patch.object(frappe.db, "rollback"),
+		):
+			reviews, results = [], []
+			for total in (0, 150):
+				self.doc.grand_total = total
+				reviews.append(release.get_finance_release_review([self.doc.name])["orders"][0])
+				results.append(release.confirm_production_release_batch([self.doc.name])["orders"][0])
+		self.assertEqual(reviews[0], reviews[1])
+		self.assertEqual(results[0], results[1])
+		self.assertEqual(reviews[0]["reason_code"], release.ORDER_TOTAL_READ_REQUIRED)
+		self.assertFalse(reviews[0]["can_release"])
+		self.assertFalse({"grand_total", "grand_total_at_precision", "grand_total_precision"} & reviews[0].keys())
+		self.assertEqual(results[0]["state"], "failed")
+		self.assertNotIn("reason_code", results[0])
+		audit.assert_not_called()
+		enqueue.assert_not_called()
+		commit.assert_not_called()
+
+	def test_zero_total_direct_order_uses_the_existing_finance_review(self):
+		self.doc.grand_total = 0
+		self.doc.custom_product_source = "EXTERNAL_PURCHASE"
+		self.doc["items"] = [frappe._dict(item_code="TRADE", qty=1, custom_product_source="EXTERNAL_PURCHASE")]
+		with patch.object(release, "readable_fields", return_value={"company", "customer", "custom_process_status"}):
+			review = release.review_order(self.doc)
+		self.assertTrue(review["can_release"])
+		self.assertNotIn("reason_code", review)
 
 	def test_reject_action_requires_cancel_permission_and_pending_submitted_order(self):
 		with patch.object(frappe, "has_permission", return_value=True):
@@ -81,6 +151,99 @@ class TestFinanceRelease(UnitTestCase):
 		self.assertEqual(review["last_confirmation"]["user"], "visible-user")
 		self.assertEqual(logs.call_args.kwargs["filters"]["reference_name"], "SO-1")
 
+	def test_confirm_rechecks_the_locked_amount_before_audit_and_enqueue(self):
+		self.doc.grand_total = 0
+		with (
+			patch.object(release, "read_order", return_value=self.doc) as read,
+			patch.object(flow, "is_crm_integration_enabled", return_value=True),
+			patch.object(flow, "is_job_enqueued", return_value=False),
+			patch.object(flow, "create_crm_log") as audit,
+			patch.object(flow, "set_process_status") as status,
+			patch.object(flow, "enqueue_confirm_deposit_and_push_to_mes") as enqueue,
+			self.assertRaises(flow.ZeroOrderTotalError),
+		):
+			flow.confirm_deposit_and_push_to_mes(self.doc.name)
+		read.assert_called_once_with(self.doc.name, for_update=True)
+		audit.assert_not_called()
+		status.assert_not_called()
+		enqueue.assert_not_called()
+
+	def test_worker_rechecks_zero_total_before_crm_milestones_and_mes(self):
+		self.doc.grand_total = 0
+		self.doc.custom_process_status = release.PROCESSING
+		with (
+			patch.object(frappe, "get_doc", return_value=self.doc) as read,
+			patch.object(frappe.db, "rollback") as rollback,
+			patch.object(flow, "is_crm_integration_enabled", return_value=True),
+			patch.object(flow, "crm_sales_order_creation_lock"),
+			patch.object(flow, "push_sales_order_status_to_crm") as crm_push,
+			patch.object(flow, "push_sales_order_to_mes") as mes_push,
+			patch.object(flow, "persist_deposit_confirmation_failure") as recover,
+			patch.object(flow, "persist_deposit_failure_logs"),
+			self.assertRaises(flow.ZeroOrderTotalError),
+		):
+			flow.confirm_deposit_and_push_to_mes_job(self.doc.name, "AUDIT-1")
+		read.assert_called_with("Sales Order", self.doc.name, for_update=True)
+		crm_push.assert_not_called()
+		mes_push.assert_not_called()
+		rollback.assert_called_once()
+		recover.assert_called_once_with(self.doc.name, "AUDIT-1", "CRM-1", reason_code=flow.ZERO_ORDER_TOTAL)
+
+	def test_mes_sender_blocks_zero_total_before_building_requests(self):
+		self.doc.grand_total = 0
+		with (
+			patch.object(flow, "validate_mes_sync_available") as services,
+			patch.object(flow.requests, "post") as request,
+			self.assertRaises(flow.ZeroOrderTotalError),
+		):
+			flow.push_sales_order_to_mes(self.doc, resolved_route=flow.MES)
+		services.assert_not_called()
+		request.assert_not_called()
+
+	def test_b1_uses_the_locked_order_reloaded_after_the_crm_commits(self):
+		get_doc = frappe.get_doc
+		for current_total in (0, 230):
+			doc = frappe._dict({**self.doc, "custom_process_status": release.PROCESSING})
+			doc.db_set = MagicMock()
+			current = frappe._dict({**doc, "grand_total": current_total, "custom_crm_production_started": 1,
+				"custom_crm_production_milestone": "REACHED", "items": [
+					frappe._dict(name="LINE-1", item_code="DEMO", qty=1, rate=current_total, amount=current_total),
+				]})
+			with (
+				self.subTest(current_total=current_total),
+				patch.object(flow, "push_sales_order_status_to_crm") as crm,
+				patch.object(flow, "assert_order_route_schema"),
+				patch.object(flow, "record_completed_route"),
+				patch.object(flow, "set_process_status") as set_status,
+				patch.object(frappe.db, "commit") as commit,
+				patch.object(frappe, "get_doc") as read,
+				patch.object(flow, "validate_mes_sync_available", return_value=MagicMock()),
+				patch.object(flow, "get_mes_sales_order_push_url", return_value="https://mes.invalid/b1"),
+				patch.object(flow, "get_mes_sales_order_push_authorization", return_value=""),
+				patch.object(flow, "parse_crm_response", return_value={"success": True}),
+				patch.object(flow.requests, "post") as post,
+			):
+				def read_current(doctype, *args, **kwargs):
+					if doctype != "Sales Order":
+						return get_doc(doctype, *args, **kwargs)
+					self.assertEqual(commit.call_count, 2)
+					self.assertEqual(crm.call_args.args, (doc, flow.CRM_STATUS_IN_PRODUCTION))
+					return current
+
+				read.side_effect = read_current
+				if current_total == 0:
+					with self.assertRaises(flow.ZeroOrderTotalError):
+						flow.run_confirm_deposit_sync(doc)
+					post.assert_not_called()
+					set_status.assert_not_called()
+				else:
+					flow.run_confirm_deposit_sync(doc)
+					data = post.call_args.kwargs["json"]["data"]
+					self.assertEqual(data["grand_total"], current_total)
+					self.assertEqual(data["items"][0]["rate"], current_total)
+					set_status.assert_called_once_with(current, flow.PENDING_PRODUCTION)
+				read.assert_any_call("Sales Order", self.doc.name, for_update=True)
+
 	def payment(self, **values):
 		return frappe._dict(name="PE-1", company="MX", party_type="Customer", party="C-1", docstatus=1, payment_type="Receive", posting_date="2026-10-04", paid_from_account_currency="MXN",
 			references=[frappe._dict(reference_doctype="Sales Order", reference_name="SO-1", allocated_amount=123)], **values)
@@ -113,13 +276,38 @@ class TestFinanceRelease(UnitTestCase):
 		self.assertEqual(commit.call_count, 2); rollback.assert_called_once()
 		self.assertEqual(confirm.call_count, 3)
 
+	def test_batch_preserves_zero_order_reason_and_processes_other_orders(self):
+		message = flow.zero_order_total_message(self.doc)
+		with (
+			patch.object(flow, "confirm_deposit_and_push_to_mes", side_effect=[flow.ZeroOrderTotalError(message), {"queued": True}]),
+			patch.object(frappe.db, "commit") as commit,
+			patch.object(frappe.db, "rollback") as rollback,
+		):
+			blocked, eligible = release.confirm_production_release_batch(["SO-1", "SO-2"])["orders"]
+		self.assertEqual(blocked, {"name": "SO-1", "state": "failed", "reason_code": flow.ZERO_ORDER_TOTAL, "message": message})
+		self.assertEqual(eligible, {"name": "SO-2", "state": "processing", "queued": True})
+		commit.assert_called_once()
+		rollback.assert_called_once()
+
+	def test_batch_does_not_return_zero_reason_if_amount_is_unreadable(self):
+		error = flow.ZeroOrderTotalError(flow.zero_order_total_message(self.doc))
+		with (
+			patch.object(flow, "confirm_deposit_and_push_to_mes", side_effect=error),
+			patch.object(release, "readable_fields", return_value=set()),
+			patch.object(frappe.db, "rollback"),
+		):
+			result = release.confirm_production_release_batch([self.doc.name])["orders"][0]
+		self.assertEqual(result["state"], "failed")
+		self.assertNotIn("reason_code", result)
+		self.assertNotEqual(result["message"], str(error))
+
 	def test_unscoped_order_review_returns_no_details(self):
 		with patch.object(release, "read_order", side_effect=frappe.PermissionError):
 			row = release.get_finance_release_review(["SO-HIDDEN"])["orders"][0]
 		self.assertEqual(set(row), {"name", "can_release", "can_reject", "reason", "reject_reason"})
 
 	def test_latest_failed_mes_push_exposes_only_an_actionable_summary(self):
-		rows = [{"name": "SO-1", "process_status": release.PENDING, "sync_error": None}]
+		rows = [{"name": "SO-1", "process_status": release.PENDING, "grand_total": 150, "sync_error": None}]
 		audit = frappe._dict(reference_name="SO-1", creation="2026-10-26 10:00:00", status="Failed")
 		log = frappe._dict(reference_name="SO-1", creation="2026-10-26 10:01:00", status="Failed", http_status_code="409",
 			response_payload='{"errorCode":"ERP_SALES_ORDER_IDENTITY_CONFLICT","message":"private details <script>"}')
@@ -132,8 +320,30 @@ class TestFinanceRelease(UnitTestCase):
 		self.assertEqual(query.call_count, 2)
 		self.assertEqual(query.call_args.kwargs["since"], audit.creation)
 
-	def test_sync_summary_ignores_older_failure_after_a_later_success(self):
+	def test_worker_amount_failure_is_visible_without_a_mes_log(self):
+		rows = [{"name": "SO-1", "process_status": release.PENDING, "grand_total": 150, "sync_error": None}]
+		audit = frappe._dict(reference_name="SO-1", status="Failed", response_payload=frappe.as_json({
+			"reason_code": flow.ZERO_ORDER_TOTAL, "private": "not part of the review response"
+		}))
+		with patch.object(frappe.db, "exists", return_value=True), patch.object(release, "latest_order_logs", return_value=[audit]) as query:
+			release.attach_sync_errors(rows)
+		query.assert_called_once()
+		self.assertEqual(rows[0]["sync_status"], "Failed")
+		self.assertEqual(rows[0]["sync_error"], {"code": flow.ZERO_ORDER_TOTAL, "message": frappe._("上次放行因订单金额为零被拦截。")})
+
+	def test_amount_restricted_operator_sees_audit_status_without_the_failure_reason(self):
 		rows = [{"name": "SO-1", "process_status": release.PENDING, "sync_error": None}]
+		audit = frappe._dict(reference_name="SO-1", status="Failed", response_payload=frappe.as_json({
+			"reason_code": flow.ZERO_ORDER_TOTAL,
+		}))
+		with patch.object(frappe.db, "exists", return_value=True), patch.object(release, "latest_order_logs", return_value=[audit]) as query:
+			release.attach_sync_errors(rows)
+		query.assert_called_once_with("CRM Integration Log", release.AUDIT_EVENT, {"SO-1"}, ("reference_name", "creation", "status"))
+		self.assertEqual(rows[0]["sync_status"], "Failed")
+		self.assertIsNone(rows[0]["sync_error"])
+
+	def test_sync_summary_ignores_older_failure_after_a_later_success(self):
+		rows = [{"name": "SO-1", "process_status": release.PENDING, "grand_total": 150, "sync_error": None}]
 		audit = frappe._dict(reference_name="SO-1", creation="2026-10-26 10:00:00", status="Failed")
 		latest = frappe._dict(reference_name="SO-1", creation="2026-10-26 10:02:00", status="Success", http_status_code="200", response_payload="{}")
 		with patch.object(frappe.db, "exists", return_value=True), patch.object(release, "latest_order_logs", side_effect=[[audit], [latest]]):

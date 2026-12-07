@@ -37,6 +37,7 @@ CANCELLED = "Cancelled"
 
 CRM_STATUS_API_TIMEOUT = 15
 FINANCE_FAILURE_DB_ATTEMPTS = 3
+ZERO_ORDER_TOTAL = "ZERO_ORDER_TOTAL"
 MES_SALES_ORDER_PUSH_EVENT = "sales_order.created"
 CRM_STATUS_CONFIRMED_DEPOSIT_PUSH_PRODUCTION = "CONFIRMED_DEPOSIT_PUSH_PRODUCTION"
 CRM_STATUS_IN_PRODUCTION = "IN_PRODUCTION"
@@ -653,12 +654,41 @@ def validate_mes_sync_available(sales_order):
 	return services
 
 
+class ZeroOrderTotalError(frappe.ValidationError):
+	pass
+
+
+def zero_order_total_message(sales_order):
+	if (
+		sales_order.get("custom_crm_order_no")
+		and sales_order.get("custom_crm_production_milestone") == "NOT_STARTED"
+		and not cint(sales_order.get("custom_crm_production_started"))
+		and sales_order.get("custom_crm_finance_approval_state") != "ATTEMPTED"
+	):
+		return _("ERP 订单金额为零，无法推送 MES。请在 CRM 核对修订资格。可以修订时，请更正单价并同步到 ERP，再点击「允许生产」。")
+	return _("ERP 订单金额为零，无法推送 MES。请联系集成管理员核对 CRM/MES 状态和订单撤回资格。")
+
+
+def sales_order_total_at_precision(sales_order):
+	return flt(sales_order.get("grand_total"), sales_order.precision("grand_total"))
+
+
+def has_zero_mes_order_total(sales_order, route):
+	return route == MES and sales_order_total_at_precision(sales_order) == 0
+
+
+def validate_mes_order_total(sales_order, route):
+	if has_zero_mes_order_total(sales_order, route):
+		raise ZeroOrderTotalError(zero_order_total_message(sales_order))
+
+
 def push_sales_order_to_mes(sales_order, *, resolved_route=None):
 	route = validate_production_route(sales_order) if resolved_route is None else resolved_route
 	if route == DIRECT:
 		return {"status": "skipped", "reason": "NO_MES_PRODUCTION", "sales_order": sales_order.name}
 	if route != MES:
 		frappe.throw(_("Stored order fulfillment route conflicts with the completed release."))
+	validate_mes_order_total(sales_order, route)
 	services = validate_mes_sync_available(sales_order)
 
 	payload = None
@@ -996,8 +1026,7 @@ def confirm_deposit_and_push_to_mes(sales_order_name):
 	from crm_integration.crm_integration.finance_release import AUDIT_EVENT, has_release_permission, read_order, review_order
 
 	# Recheck under the row lock so simultaneous confirmations share the existing job.
-	frappe.db.get_value("Sales Order", sales_order_name, "name", for_update=True)
-	sales_order = read_order(sales_order_name)
+	sales_order = read_order(sales_order_name, for_update=True)
 	if not is_crm_integration_enabled(sales_order.get("company")):
 		throw_crm_integration_disabled(sales_order.get("company"))
 	if not has_release_permission():
@@ -1028,6 +1057,8 @@ def confirm_deposit_and_push_to_mes(sales_order_name):
 
 	review = review_order(sales_order)
 	if not review["can_release"]:
+		if review.get("reason_code") == ZERO_ORDER_TOTAL:
+			raise ZeroOrderTotalError(review["reason"])
 		frappe.throw(review["reason"])
 	route = validate_production_route(sales_order)
 	assert_order_route_schema()
@@ -1075,8 +1106,7 @@ def confirm_deposit_and_push_to_mes_job(sales_order_name, audit_log=None):
 
 	try:
 		with crm_sales_order_creation_lock(sales_order.get("custom_crm_order_no")):
-			frappe.db.get_value("Sales Order", sales_order_name, "name", for_update=True)
-			sales_order = frappe.get_doc("Sales Order", sales_order_name)
+			sales_order = frappe.get_doc("Sales Order", sales_order_name, for_update=True)
 			if sales_order.get("custom_process_status") != DEPOSIT_CONFIRMATION_PROCESSING:
 				return None
 			result = run_confirm_deposit_sync(sales_order)
@@ -1087,13 +1117,16 @@ def confirm_deposit_and_push_to_mes_job(sales_order_name, audit_log=None):
 	except Exception as exc:
 		failure = getattr(exc, "crm_status_failure", None)
 		error_message = failure["error_message"] if failure else frappe.get_traceback()
+		reason_code = ZERO_ORDER_TOTAL if isinstance(exc, ZeroOrderTotalError) else None
 		frappe.db.rollback()
-		persist_deposit_confirmation_failure(sales_order_name, audit_log, sales_order.get("custom_crm_order_no"))
+		persist_deposit_confirmation_failure(
+			sales_order_name, audit_log, sales_order.get("custom_crm_order_no"), reason_code=reason_code
+		)
 		persist_deposit_failure_logs(sales_order_name, failure, error_message)
 		raise
 
 
-def persist_deposit_confirmation_failure(sales_order_name, audit_log, crm_order_no):
+def persist_deposit_confirmation_failure(sales_order_name, audit_log, crm_order_no, *, reason_code=None):
 	"""Commit the failed attempt atomically, retrying only local DB work, never HTTP."""
 	from crm_integration.crm_integration.finance_release import AUDIT_EVENT, update_finance_audit
 
@@ -1112,7 +1145,9 @@ def persist_deposit_confirmation_failure(sales_order_name, audit_log, crm_order_
 					return False
 				restore_deposit_confirmation_after_failure(sales_order_name)
 				if audit_log:
-					update_finance_audit(audit_log, sales_order_name, "Failed", PENDING_DEPOSIT_CONFIRMATION)
+					update_finance_audit(
+						audit_log, sales_order_name, "Failed", PENDING_DEPOSIT_CONFIRMATION, reason_code=reason_code
+					)
 			except TRANSACTION_ERRORS:
 				frappe.db.rollback()
 				if attempt + 1 == FINANCE_FAILURE_DB_ATTEMPTS:
@@ -1201,8 +1236,9 @@ def run_confirm_deposit_sync(sales_order):
 	}:
 		frappe.throw(_("只有待确认定金的销售订单可以推送至MES。"))
 
-	# Reject mixed orders before any external CRM or MES side effect.
+	# Check the saved order before notifying CRM or attempting MES delivery.
 	route = validate_production_route(sales_order)
+	validate_mes_order_total(sales_order, route)
 	assert_order_route_schema()
 	if route == DIRECT:
 		# A timed-out CRM call may have succeeded remotely. Keep C2/R2 and
@@ -1224,6 +1260,15 @@ def run_confirm_deposit_sync(sales_order):
 			sales_order.custom_crm_production_started = 1
 			sales_order.custom_crm_production_milestone = "REACHED"
 			frappe.db.commit()
+		# The E3 commits release the original row locks. Validate and send the
+		# current header and items under the same locks used to advance status.
+		sales_order = frappe.get_doc("Sales Order", sales_order.name, for_update=True)
+		if sales_order.docstatus != 1 or sales_order.get("status") in {CLOSED, CANCELLED, "Stopped", "On Hold"}:
+			frappe.throw(_("仅可放行已提交且未关闭、未取消、未暂停的订单。"))
+		if sales_order.get("custom_process_status") != process_status:
+			frappe.throw(_("本单当前不处于待财务放行状态。"))
+		if validate_production_route(sales_order) != route:
+			frappe.throw(_("Stored order fulfillment route conflicts with the completed release."))
 		response = push_sales_order_to_mes(sales_order, resolved_route=route)
 		if not isinstance(response, dict) or response.get("success") is not True:
 			frappe.throw(_("MES did not confirm order acceptance; financial release was not completed."))

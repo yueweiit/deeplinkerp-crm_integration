@@ -9,13 +9,21 @@ from pypika import Order
 from pypika.analytics import RowNumber
 
 from crm_integration.crm_integration.settings import is_crm_integration_enabled
-from crm_integration.crm_integration.production_routing import MIXED, UNKNOWN, get_effective_production_route
-from crm_integration.crm_integration.sales_order import finance_approval_cancel_reason
+from crm_integration.crm_integration.production_routing import MES, MIXED, UNKNOWN, get_effective_production_route
+from crm_integration.crm_integration.sales_order import (
+	ZERO_ORDER_TOTAL,
+	ZeroOrderTotalError,
+	finance_approval_cancel_reason,
+	has_zero_mes_order_total,
+	sales_order_total_at_precision,
+	zero_order_total_message,
+)
 
 CAPABILITY = "Sales Production Release Permission"
 AUDIT_EVENT = "Finance Production Release"
 PENDING = "Pending Deposit Confirmation"
 PROCESSING = "Deposit Confirmation Processing"
+ORDER_TOTAL_READ_REQUIRED = "ORDER_TOTAL_READ_REQUIRED"
 RELEASED_STATES = {"Pending Production", "Pending Final Payment", "Deliverable", "Partially Delivered", "Completed"}
 
 
@@ -31,8 +39,8 @@ def readable_fields(doctype, parenttype=None):
 	return fields
 
 
-def read_order(name):
-	doc = frappe.get_doc("Sales Order", name)
+def read_order(name, *, for_update=False):
+	doc = frappe.get_doc("Sales Order", name, for_update=for_update)
 	doc.check_permission("read")
 	if not {"company", "customer", "custom_process_status"} <= readable_fields("Sales Order"):
 		frappe.throw(_("无权读取放行所需的订单字段。"), frappe.PermissionError)
@@ -125,17 +133,31 @@ def latest_order_logs(doctype, event, names, fields, since=None, status=None):
 
 
 def attach_sync_errors(rows):
-	"""Add safe sync status and latest failed MES attempt for authorized, readable orders."""
+	"""Add safe sync status and failure reasons for authorized, readable orders."""
 	names = {row["name"] for row in rows if row.get("process_status") == PENDING}
-	if not names or not has_release_permission() or not all(frappe.db.exists("DocType", doctype) for doctype in ("CRM Integration Log", "MES Integration Log")):
+	if not names or not has_release_permission() or not frappe.db.exists("DocType", "CRM Integration Log"):
 		return
-	audits = latest_order_logs("CRM Integration Log", AUDIT_EVENT, names, ("reference_name", "creation", "status"))
 	by_name = {row["name"]: row for row in rows if row["name"] in names}
+	audit_fields = ("reference_name", "creation", "status")
+	if any("grand_total" in row for row in by_name.values()):
+		audit_fields += ("response_payload",)
+	audits = latest_order_logs("CRM Integration Log", AUDIT_EVENT, names, audit_fields)
+	failed = {}
 	for audit in audits:
+		row = by_name[audit.reference_name]
 		if audit.status in {"Pending", "Success", "Failed"}:
-			by_name[audit.reference_name]["sync_status"] = audit.status
-	failed = {audit.reference_name: audit for audit in audits if audit.status == "Failed"}
-	if not failed:
+			row["sync_status"] = audit.status
+		if audit.status != "Failed" or "grand_total" not in row:
+			continue
+		try:
+			response = json.loads(audit.get("response_payload") or "{}")
+		except (TypeError, ValueError):
+			response = {}
+		if isinstance(response, dict) and response.get("reason_code") == ZERO_ORDER_TOTAL:
+			row["sync_error"] = {"code": ZERO_ORDER_TOTAL, "message": _("上次放行因订单金额为零被拦截。")}
+		else:
+			failed[audit.reference_name] = audit
+	if not failed or not frappe.db.exists("DocType", "MES Integration Log"):
 		return
 	logs = latest_order_logs("MES Integration Log", "Sales Order Push To MES", failed,
 		("reference_name", "creation", "status", "response_payload", "http_status_code"),
@@ -155,6 +177,8 @@ def review_order(doc):
 	for field in ("company", "custom_crm_order_no", "customer_name", "currency", "grand_total", "advance_paid", "party_account_currency"):
 		if field in fields:
 			data[field] = doc.get(field)
+	if "grand_total" in fields:
+		data.update(grand_total_precision=doc.precision("grand_total"), grand_total_at_precision=sales_order_total_at_precision(doc))
 	data.update(recorded_receipts(doc))
 	crm_enabled = is_crm_integration_enabled(doc.company)
 	data["reject_reason"] = reject_reason(doc, crm_enabled)
@@ -181,6 +205,10 @@ def review_order(doc):
 		data["reason"] = _("Historical order fulfillment route is unknown. Verify its original MES handling before retrying.")
 	elif data["association_error"]:
 		data["reason"] = _("收款与订单的公司或客户关联异常，请先核对原生单据。")
+	elif route == MES and "grand_total" not in fields:
+		data.update(reason=_("无权读取放行所需的订单字段。"), reason_code=ORDER_TOTAL_READ_REQUIRED)
+	elif has_zero_mes_order_total(doc, route):
+		data.update(reason=zero_order_total_message(doc), reason_code=ZERO_ORDER_TOTAL)
 	else:
 		data["can_release"] = True
 	return data
@@ -219,6 +247,12 @@ def confirm_production_release_batch(sales_orders):
 			result = confirm_deposit_and_push_to_mes(name)
 			frappe.db.commit()
 			results.append({"name": name, "state": "processing", **result})
+		except ZeroOrderTotalError as error:
+			frappe.db.rollback()
+			result = {"name": name, "state": "failed", "message": _("本单未完成确认，请重新核验后重试。")}
+			if "grand_total" in readable_fields("Sales Order"):
+				result.update(reason_code=ZERO_ORDER_TOTAL, message=str(error))
+			results.append(result)
 		except Exception:
 			frappe.db.rollback()
 			results.append({"name": name, "state": "failed", "message": _("本单未完成确认，请重新核验后重试。")})
@@ -255,13 +289,15 @@ def production_order_condition(sales_order_table):
 	return ~ExistsCriterion(crm_company) | sales_order_table.custom_process_status.isin(sorted(RELEASED_STATES))
 
 
-def update_finance_audit(name, order_name, status, process_status, fulfillment_route=None):
+def update_finance_audit(name, order_name, status, process_status, fulfillment_route=None, *, reason_code=None):
 	# Financial audit is mandatory; the general integration logger is intentionally best-effort.
 	if frappe.db.get_value("CRM Integration Log", name, ["event", "reference_name"]) != (AUDIT_EVENT, order_name):
 		frappe.throw(_("财务确认记录与订单不一致。"))
 	result = {"process_status": process_status}
 	if fulfillment_route in {"DIRECT", "MES"}:
 		result["fulfillment_route"] = fulfillment_route
+	if reason_code == ZERO_ORDER_TOTAL:
+		result["reason_code"] = reason_code
 	frappe.db.set_value("CRM Integration Log", name, {"status": status, "response_payload": frappe.as_json(result)})
 
 

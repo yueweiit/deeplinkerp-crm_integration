@@ -6,11 +6,12 @@
 	"use strict";
 	const API = "crm_integration.crm_integration.finance_release.";
 	const REJECT_API = "crm_integration.crm_integration.sales_order.reject_sales_order";
+	const ZERO_ORDER_TOTAL = "ZERO_ORDER_TOTAL";
 	const esc = value => String(value ?? "").replace(/[&<>"']/g, ch => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
 	const t = (value, args = []) => String((root.__ || (text => text))(value)).replace(/\{(\d+)\}/g, (_, i) => args[i] ?? "");
 	const buttonLabel = count => count === 1 ? t("允许生产（1单）") : t("允许生产（{0}单）", [count]);
 	const link = (type, name) => `<a href="/desk/${type}/${encodeURIComponent(name)}">${esc(name)}</a>`;
-	const money = (value, currency) => `${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${esc(currency || "")}`;
+	const money = (value, currency, precision = 2) => `${Number(value || 0).toLocaleString(undefined, { minimumFractionDigits: precision, maximumFractionDigits: precision })} ${esc(currency || "")}`;
 	let active = null;
 	function eligibleNames(rows) { return rows.filter(row => row.can_release).map(row => row.name); }
 	function retryNames(rows) { return rows.filter(row => row.state === "failed").map(row => row.name); }
@@ -19,7 +20,9 @@
 		for (const result of results) {
 			const row = review.find(item => item.name === result.name);
 			if (result.state === "processing" && row?.process_status === "Pending Deposit Confirmation" && failedReview(row)) result.state = "failed";
-			if (row && result.state === "failed") row.state = "failed";
+			if (row && result.state === "failed" && !(result.reason_code === ZERO_ORDER_TOTAL && row.can_release)) {
+				row.state = "failed";
+			}
 		}
 	}
 	function stateLabel(row) {
@@ -27,11 +30,18 @@
 		if (row.fulfillment_route === "UNKNOWN") return t("Historical order fulfillment route is unknown. Verify its original MES handling before retrying.");
 		if (["Pending Production", "Pending Final Payment", "Deliverable", "Partially Delivered", "Completed"].includes(row.process_status)) return row.fulfillment_route === "DIRECT" ? t("已完成财务放行（无需 MES 生产）") : t("已完成生产放行同步");
 		if (row.process_status === "Deposit Confirmation Processing" || row.state === "processing") return t("CRM/MES 同步处理中");
-		if (failedReview(row)) return row.sync_error?.message || t("同步失败，可重新核验后重试");
-		return row.can_release ? t("待人工确认允许生产") : row.reason || t("不可处理");
+		if (row.reason) return row.reason;
+		if (failedReview(row) && !(row.can_release && row.sync_error?.code === ZERO_ORDER_TOTAL)) {
+			return row.sync_error?.message || t("同步失败，可重新核验后重试");
+		}
+		return row.can_release ? t("待人工确认允许生产") : t("不可处理");
 	}
 	function rowsHTML(rows) {
-		return rows.map(row => `<tr><td>${link("sales-order", row.name)}${row.custom_crm_order_no ? `<small>${esc(row.custom_crm_order_no)}</small>` : ""}<small>${esc(row.customer_name || "")}</small></td><td>${row.grand_total === undefined ? "—" : money(row.grand_total, row.currency)}</td><td>${(row.receipts || []).map(payment => `${link("payment-entry", payment.name)} · ${esc(payment.posting_date)}<br>${esc(t(payment.docstatus === 1 ? "已提交" : payment.docstatus === 2 ? "已取消" : "草稿"))} · ${esc(t(payment.payment_type))} · ${money(payment.allocated_amount, payment.currency)}`).join("<hr>") || esc(t("未找到可见的关联收款记录"))}${row.receipts_complete === false ? `<p class="text-muted">${esc(t("收款记录可能不完整"))}</p>` : ""}</td><td>${esc(stateLabel(row))}${row.fulfillment_route === "DIRECT" ? `<small>${esc(t("该产品无需 MES 生产，仍需核销尾款后发货。"))}</small>` : ""}${row.last_confirmation ? `<small>${esc(row.last_confirmation.user)} · ${esc(row.last_confirmation.creation)}</small>` : ""}${row.can_reject ? `<button type="button" class="btn btn-default btn-xs crm-release-reject" data-name="${esc(row.name)}">${esc(t("驳回"))}</button>` : ""}</td></tr>`).join("");
+		return rows.map(row => {
+			const orderTotal = row.grand_total === undefined ? "—" :
+				money(row.grand_total_at_precision ?? row.grand_total, row.currency, row.grand_total_precision);
+			return `<tr><td>${link("sales-order", row.name)}${row.custom_crm_order_no ? `<small>${esc(row.custom_crm_order_no)}</small>` : ""}<small>${esc(row.customer_name || "")}</small></td><td>${orderTotal}</td><td>${(row.receipts || []).map(payment => `${link("payment-entry", payment.name)} · ${esc(payment.posting_date)}<br>${esc(t(payment.docstatus === 1 ? "已提交" : payment.docstatus === 2 ? "已取消" : "草稿"))} · ${esc(t(payment.payment_type))} · ${money(payment.allocated_amount, payment.currency)}`).join("<hr>") || esc(t("未找到可见的关联收款记录"))}${row.receipts_complete === false ? `<p class="text-muted">${esc(t("收款记录可能不完整"))}</p>` : ""}</td><td>${esc(stateLabel(row))}${row.fulfillment_route === "DIRECT" ? `<small>${esc(t("该产品无需 MES 生产，仍需核销尾款后发货。"))}</small>` : ""}${row.last_confirmation ? `<small>${esc(row.last_confirmation.user)} · ${esc(row.last_confirmation.creation)}</small>` : ""}${row.can_reject ? `<button type="button" class="btn btn-default btn-xs crm-release-reject" data-name="${esc(row.name)}">${esc(t("驳回"))}</button>` : ""}</td></tr>`;
+		}).join("");
 	}
 	async function open(names, onUpdate) {
 		if (active) return;
@@ -74,9 +84,30 @@
 			if (busy || results.length) return;
 			const selected = eligibleNames(review); if (!selected.length) return;
 			busy = true; panel.find("button").prop("disabled", true); panel.find(".crm-release-error").text("");
-			try { const response = await call("confirm_production_release_batch", { sales_orders: selected }); results = response.orders; if (active !== instance) { onUpdate?.(); return; } for (const row of review) { const result = results.find(item => item.name === row.name); if (result) { row.state = result.state; row.process_status = result.process_status || row.process_status; row.can_release = false; } } onUpdate?.(); }
+			try {
+				const response = await call("confirm_production_release_batch", { sales_orders: selected });
+				results = response.orders;
+				if (active !== instance) { onUpdate?.(); return; }
+				for (const row of review) {
+					const result = results.find(item => item.name === row.name);
+					if (!result) continue;
+					row.state = result.state;
+					row.process_status = result.process_status || row.process_status;
+					row.can_release = false;
+					if (result.reason_code === ZERO_ORDER_TOTAL) row.reason = result.message;
+				}
+				onUpdate?.();
+			}
 			catch (error) { panel.find(".crm-release-error").text(t("响应未确认，请关闭后重新核验；处理中订单不会重复提交。")); results = [{ state: "unknown" }]; }
-			finally { busy = false; panel.find("button").prop("disabled", false); paint(); if (active === instance && results.some(row => row.state === "processing")) timer = setTimeout(() => poll(), 3000); }
+			finally {
+				busy = false;
+				panel.find("button").prop("disabled", false);
+				paint();
+				const amountChanged = results.some(row => row.reason_code === ZERO_ORDER_TOTAL);
+				if (active === instance && (amountChanged || results.some(row => row.state === "processing"))) {
+					timer = setTimeout(() => poll(), amountChanged ? 0 : 3000);
+				}
+			}
 		});
 		panel.find(".crm-release-table").on("click", ".crm-release-reject", event => {
 			const name = root.$(event.currentTarget).attr("data-name");

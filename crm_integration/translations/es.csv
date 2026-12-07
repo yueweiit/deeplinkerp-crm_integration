@@ -579,3 +579,6 @@ CRM did not confirm the order status in its response.,CRM no confirmó el estado
 A newer ERP order exists for this CRM order number. Resolve it before rejecting the order.,Existe un pedido de ERP más reciente para este número de CRM. Resuélvalo antes de rechazar el pedido.
 The Stock Entry Sales Order field is missing. Migrate the MES integration app first.,Falta el campo de pedido de venta en el movimiento de inventario. Migre primero la aplicación de integración MES.
 The MES rejection record is missing or does not match this ERP order.,Falta el registro de rechazo MES o no coincide con este pedido de ERP.
+ERP 订单金额为零，无法推送 MES。请在 CRM 核对修订资格。可以修订时，请更正单价并同步到 ERP，再点击「允许生产」。,"El importe total del pedido en ERP es cero. Comprueba en CRM si el pedido se puede modificar. Si es posible, corrige los precios unitarios, sincroniza la modificación con ERP y vuelve a pulsar «Autorizar producción»."
+ERP 订单金额为零，无法推送 MES。请联系集成管理员核对 CRM/MES 状态和订单撤回资格。,El importe total del pedido en ERP es cero. Pide al administrador de la integración que compruebe el estado en CRM y MES y si es posible retirar el pedido.
+上次放行因订单金额为零被拦截。,El intento anterior de autorizar la producción se bloqueó porque el importe total del pedido era cero.

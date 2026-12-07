@@ -247,3 +247,6 @@ CRM did not confirm the order status in its response.,CRM 响应未确认订单�
 A newer ERP order exists for this CRM order number. Resolve it before rejecting the order.,该 CRM 订单号已有更新的 ERP 订单，请先处理后再驳回。
 The Stock Entry Sales Order field is missing. Migrate the MES integration app first.,物料移动缺少销售订单字段，请先迁移 MES 集成。
 The MES rejection record is missing or does not match this ERP order.,MES 驳回记录缺失，或与此 ERP 订单不一致。
+ERP 订单金额为零，无法推送 MES。请在 CRM 核对修订资格。可以修订时，请更正单价并同步到 ERP，再点击「允许生产」。,ERP 订单金额为零，无法推送 MES。请在 CRM 核对修订资格。可以修订时，请更正单价并同步到 ERP，再点击「允许生产」。
+ERP 订单金额为零，无法推送 MES。请联系集成管理员核对 CRM/MES 状态和订单撤回资格。,ERP 订单金额为零，无法推送 MES。请联系集成管理员核对 CRM/MES 状态和订单撤回资格。
+上次放行因订单金额为零被拦截。,上次放行因订单金额为零被拦截。

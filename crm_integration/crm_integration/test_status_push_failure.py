@@ -69,7 +69,9 @@ class TestCRMStatusFailureRollback(TestCase):
 		self.rollback.assert_called_once_with()
 		self.assertEqual(self.commit.call_count, 2)
 		self.restore.assert_called_once_with(self.order.name)
-		self.audit.assert_called_once_with("TEST-AUDIT", self.order.name, "Failed", flow.PENDING_DEPOSIT_CONFIRMATION)
+		self.audit.assert_called_once_with(
+			"TEST-AUDIT", self.order.name, "Failed", flow.PENDING_DEPOSIT_CONFIRMATION, reason_code=None
+		)
 		self.assertEqual(self.operations[-5:], ["rollback", "commit", flow.get_crm_status_event(failed_status), "Confirm Deposit External Sync", "commit"])
 		self.assertEqual(len(self.logs), 2)
 		for log in self.logs:

@@ -79,7 +79,7 @@ class TestFinanceSyncRecovery(TestCase):
 		self.working["logs"].append(deepcopy(values))
 		return frappe._dict(name="TEST-LOG")
 
-	def write_audit(self, name, order_name, status, process_status):
+	def write_audit(self, name, order_name, status, process_status, *, reason_code=None):
 		self.assertEqual((name, order_name), ("AUDIT-RECOVERY", "SO-RECOVERY"))
 		if self.audit_failures:
 			self.audit_failures -= 1
@@ -87,6 +87,8 @@ class TestFinanceSyncRecovery(TestCase):
 				self.rollback_transaction()
 			raise self.audit_error_type("audit lock conflict")
 		self.working["audit"].update(status=status, process_status=process_status)
+		if reason_code:
+			self.working["audit"]["reason_code"] = reason_code
 
 	def run_failed_job(self, error_type=frappe.ValidationError):
 		with self.assertRaises(error_type) as caught:
@@ -106,6 +108,14 @@ class TestFinanceSyncRecovery(TestCase):
 		self.assertEqual(first["order"]["custom_process_status"], flow.PENDING_DEPOSIT_CONFIRMATION)
 		self.assertEqual(first["audit"]["status"], "Failed")
 		self.assertFalse(first["logs"])
+
+	def test_zero_order_recovery_commits_waiting_state_and_reason_together(self):
+		self.sync.side_effect = flow.ZeroOrderTotalError(flow.zero_order_total_message(self.durable["order"]))
+		with self.assertRaises(flow.ZeroOrderTotalError):
+			flow.confirm_deposit_and_push_to_mes_job("SO-RECOVERY", "AUDIT-RECOVERY")
+		self.assert_recovered()
+		self.assertEqual(self.commit_snapshots[0]["audit"]["reason_code"], flow.ZERO_ORDER_TOTAL)
+		self.post.assert_not_called()
 
 	def test_log_deadlock_cannot_undo_committed_order_and_audit(self):
 		self.log_failures = 1

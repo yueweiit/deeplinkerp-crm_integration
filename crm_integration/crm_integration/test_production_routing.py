@@ -16,6 +16,7 @@ from crm_integration.crm_integration import sales_order as flow
 def order(*codes, status=flow.DEPOSIT_CONFIRMATION_PROCESSING):
 	doc = MagicMock()
 	doc.name, doc.company, doc.docstatus = "NSF-TEST-SO", "TEST COMPANY", 1
+	doc.precision.return_value = 2
 	doc.modified = "2026-10-30 12:00:00"
 	items = [frappe._dict(item_code=code, qty=10,
 		custom_product_source=(routing.EXTERNAL_PURCHASE if isinstance(code, str) and code.strip().upper().startswith("NSF")
@@ -24,7 +25,7 @@ def order(*codes, status=flow.DEPOSIT_CONFIRMATION_PROCESSING):
 	header_source = sources.pop() if len(sources) == 1 else None
 	values = frappe._dict(company=doc.company, custom_crm_order_no="NSF-TEST-CRM", custom_process_status=status,
 		custom_crm_production_started=0, status="To Deliver and Bill", custom_product_source=header_source,
-		docstatus=1, items=items)
+		docstatus=1, items=items, grand_total=150)
 	doc.get.side_effect = values.get
 	def db_set(field, value=None, **_kwargs):
 		for key, item in (field.items() if isinstance(field, dict) else ((field, value),)):
@@ -516,6 +517,7 @@ class TestDurableProductionRoute(UnitTestCase):
 			patch.object(flow, "get_mes_sales_order_push_authorization", return_value="test-authorization"),
 			patch.object(flow, "parse_crm_response", return_value={"success": True}),
 			patch.object(flow.requests, "post") as post,
+			patch.object(frappe, "get_doc", return_value=doc),
 			patch.object(frappe.db, "commit"),
 			patch.object(flow, "set_process_status") as status,
 		):
@@ -538,7 +540,7 @@ class TestDurableProductionRoute(UnitTestCase):
 	def test_skipped_or_invalid_mes_response_never_advances_order_or_stores_success_route(self):
 		for response in ({"status": "skipped"}, None, {}, {"success": False}, {"success": "true"}):
 			doc = order("NBD4030000101")
-			with self.subTest(response=response), patch.object(routing, "get_company_direct_product_prefixes", return_value=frozenset()), patch.object(flow, "push_sales_order_status_to_crm"), patch.object(flow, "push_sales_order_to_mes", return_value=response), patch.object(frappe.db, "commit"), patch.object(flow, "set_process_status") as status, self.assertRaises(frappe.ValidationError):
+			with self.subTest(response=response), patch.object(routing, "get_company_direct_product_prefixes", return_value=frozenset()), patch.object(flow, "push_sales_order_status_to_crm"), patch.object(flow, "push_sales_order_to_mes", return_value=response), patch.object(frappe, "get_doc", return_value=doc), patch.object(frappe.db, "commit"), patch.object(flow, "set_process_status") as status, self.assertRaises(frappe.ValidationError):
 				flow.run_confirm_deposit_sync(doc)
 			status.assert_not_called()
 			self.assertFalse(any(call.args[0] == routing.ORDER_ROUTE_FIELD for call in doc.db_set.call_args_list))

@@ -180,7 +180,7 @@ warehouse {0} 与销售订单行仓库 {1} 冲突。,warehouse {0} conflicts wit
 当前没有有效订单。,There are currently no active orders.
 当前用户没有 CRM 接口调用权限。,The current user does not have the CRM interface calling authority.
 当前订单存在重复 CRM 明细 ID，需人工处理。,"The current order has duplicate CRM detail ID, which requires manual processing."
-待人工确认允许生产,Production is allowed after manual confirmation
+待人工确认允许生产,Awaiting manual approval for production
 必须提供真实业务 posting_date 和 posting_time。,Real business posting_date and posting_time must be provided.
 成品补入库未授权或预览存在阻断。,The finished product is not authorized to be added to the warehouse or the preview is blocked.
 推送销售订单到 MES 需要安装 mes_integration 应用。,Pushing Sales Order to MES requires installing the mes_integration application.
@@ -460,3 +460,6 @@ CRM did not confirm the order status in its response.,CRM did not confirm the or
 A newer ERP order exists for this CRM order number. Resolve it before rejecting the order.,A newer ERP order exists for this CRM order number. Resolve it before rejecting the order.
 The Stock Entry Sales Order field is missing. Migrate the MES integration app first.,The Stock Entry Sales Order field is missing. Migrate the MES integration app first.
 The MES rejection record is missing or does not match this ERP order.,The MES rejection record is missing or does not match this ERP order.
+ERP 订单金额为零，无法推送 MES。请在 CRM 核对修订资格。可以修订时，请更正单价并同步到 ERP，再点击「允许生产」。,"The ERP order total is zero. Check in CRM whether the order can be revised. If it can, correct the unit prices, sync the revision to ERP, and click Allow Production again."
+ERP 订单金额为零，无法推送 MES。请联系集成管理员核对 CRM/MES 状态和订单撤回资格。,The ERP order total is zero. Ask the integration administrator to check the CRM and MES status and whether the order can be withdrawn.
+上次放行因订单金额为零被拦截。,The previous release attempt was blocked because the order total was zero.
