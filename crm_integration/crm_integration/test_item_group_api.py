@@ -218,4 +218,4 @@ class TestCRMItemGroupAPI(UnitTestCase):
 
 	def test_only_post_is_registered(self):
 		for method in (api.create_item_group_from_crm, api.update_item_group_from_crm):
-			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[method], ["POST"])
+			self.assertCountEqual(frappe.allowed_http_methods_for_whitelisted_func[method], ["POST"])

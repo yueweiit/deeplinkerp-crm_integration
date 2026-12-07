@@ -193,4 +193,6 @@ class TestCRMItemQueryAPI(UnitTestCase):
 
 	def test_both_get_and_post_are_registered(self):
 		for method in (api.query_items, api.query_item_groups):
-			self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[method], ["GET", "POST"])
+			# Newer Frappe v16 also registers its read-only QUERY alias for GET.
+			allowed = set(frappe.allowed_http_methods_for_whitelisted_func[method])
+			self.assertIn(allowed, ({"GET", "POST"}, {"GET", "POST", "QUERY"}))

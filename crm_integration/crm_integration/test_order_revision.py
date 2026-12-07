@@ -46,8 +46,9 @@ class TestCRMOrderRevision(UnitTestCase):
 		self.assertEqual(result["operationStatus"], "SUCCEEDED")
 		get_result.assert_called_once_with("OP-001", "CRM-001")
 		self.assertIn(get_crm_order_operation_result, frappe.whitelisted)
-		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[get_crm_order_operation_result],
-			["GET", "POST"])
+		# Frappe v16 can register QUERY as an additional read-only alias for GET.
+		allowed = set(frappe.allowed_http_methods_for_whitelisted_func[get_crm_order_operation_result])
+		self.assertIn(allowed, ({"GET", "POST"}, {"GET", "POST", "QUERY"}))
 
 	def make_revoke_payload(self):
 		return {
