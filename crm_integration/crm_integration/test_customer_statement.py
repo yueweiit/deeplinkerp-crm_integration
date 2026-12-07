@@ -15,6 +15,22 @@ from crm_integration.crm_integration.statement_print import render_statement
 
 
 class TestStatementContract(TestCase):
+	def test_selling_menu_preserves_filtered_orders_and_named_statement_shortcuts(self):
+		from crm_integration.setup import _statement_sidebar_items
+
+		order = dict(type="Link", link_type="DocType", link_to="Sales Order", label="Sales Order")
+		filtered = dict(order, filters='{"status":"On Hold"}', label="Orders on hold")
+		page = dict(type="Link", link_type="Page", link_to="customer-statements")
+		shortcut = dict(page, route="customer-statements?status=Issued", label="Issued", hidden=1)
+		named = dict(page, key="team-overview", label="Team overview")
+		rows = [filtered, shortcut, order, named]
+		result = _statement_sidebar_items(rows, site_layer=True)
+		self.assertEqual(result[:3] + result[4:], rows)
+		self.assertEqual(
+			result[3], dict(page, icon="book-open", label="Customer Statements", child=0, added=1)
+		)
+		self.assertIsNone(_statement_sidebar_items(result, site_layer=True))
+
 	def test_reviewed_data_compares_independent_of_dictionary_order(self):
 		self.assertEqual(encode_snapshot({"a": 1, "b": []}), encode_snapshot({"b": [], "a": 1}))
 		self.assertNotEqual(encode_snapshot({"amount": 0}), encode_snapshot({"amount": 1}))
@@ -203,6 +219,55 @@ class TestStatementLifecycle(IntegrationTestCase):
 		first_stamp = stamp()
 		sync_statement_sidebar()
 		self.assertEqual(stamp(), first_stamp)
+
+	def test_site_menu_upgrade_preserves_custom_labels_hidden_links_and_personal_arrangement(self):
+		if not frappe.db.exists("DocType", "Sidebar"):
+			self.skipTest("This Desk stores the Selling menu in Workspace Sidebar")
+		from frappe.desk.doctype.custom_sidebar.custom_sidebar import get_sidebar_layer, save_site_sidebar
+
+		from crm_integration.setup import sync_statement_sidebar
+
+		def layer(level="site"):
+			return get_sidebar_layer(layer=level, module="Selling")
+
+		def custom_rows():
+			with patch.object(frappe.local, "lang", ""):
+				return [
+					row
+					for row in layer()["items"]
+					if row.get("link_to") != "customer-statements" or row.get("route")
+				]
+
+		if not frappe.db.exists("Sidebar", "Selling"):
+			frappe.reload_doc("selling", "sidebar", "selling")
+		with patch.object(frappe.local, "lang", ""):
+			state = layer()
+			rows = [row for row in state["items"] if row.get("link_to") != "customer-statements"]
+			rows.insert(
+				0,
+				dict(
+					type="Link",
+					link_type="Page",
+					link_to="customer-statements",
+					label="Sales Invoice",
+					route="customer-statements?status=Issued",
+					hidden=1,
+					added=1,
+				),
+			)
+			save_site_sidebar(module="Selling", items=rows, modified=state["modified"])
+		original = custom_rows()
+		self.assertEqual((original[0]["label"], original[0]["hidden"]), ("Sales Invoice", 1))
+		user_version = layer("user")["modified"]
+		for language in ("zh", "es"):
+			with patch.object(frappe.local, "lang", language):
+				sync_statement_sidebar()
+				self.assertEqual(frappe.local.lang, language)
+				stamp = layer()["modified"]
+				sync_statement_sidebar()
+				self.assertEqual(layer()["modified"], stamp)
+				self.assertEqual(layer("user")["modified"], user_version)
+			self.assertEqual(custom_rows(), original)
 
 	def test_list_search_count_and_company_customer_permissions(self):
 		first, second = self.draft(), self.draft()

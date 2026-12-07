@@ -34,10 +34,16 @@ def sync_statement_sidebar():
 	if frappe.db.exists("DocType", "Custom Sidebar") and frappe.db.exists("DocType", "Sidebar"):
 		from frappe.desk.doctype.custom_sidebar.custom_sidebar import get_sidebar_layer, save_site_sidebar
 
-		current = get_sidebar_layer(layer="site", module="Selling")
-		rows = _statement_sidebar_items(current["items"], site_layer=True)
-		if rows is not None:
-			save_site_sidebar(module="Selling", items=rows, modified=current["modified"])
+		# The editor returns translated labels. Round-trip the source labels when updating a site menu.
+		language = frappe.local.lang
+		try:
+			frappe.local.lang = ""
+			current = get_sidebar_layer(layer="site", module="Selling")
+			rows = _statement_sidebar_items(current["items"], site_layer=True)
+			if rows is not None:
+				save_site_sidebar(module="Selling", items=rows, modified=current["modified"])
+		finally:
+			frappe.local.lang = language
 	elif frappe.db.exists("Workspace Sidebar", "Selling"):
 		sidebar = frappe.get_doc("Workspace Sidebar", "Selling", for_update=True)
 		if ensure_statement_sidebar_link(sidebar):
@@ -64,28 +70,31 @@ def ensure_statement_sidebar_link(sidebar, method=None):
 def _statement_sidebar_items(items, *, site_layer=False):
 	page = "customer-statements"
 	anchor = next(
-		(
-			row
-			for row in items
-			if not row.get("child")
-			and (row.get("item_type") or row.get("link_type")) == "DocType"
-			and row.get("link_to") == "Sales Order"
-		),
+		(row for row in items if not row.get("child") and _plain_sidebar_link(row, "DocType", "Sales Order")),
 		None,
 	)
 	if anchor is None:
 		return None
-	matches = [
-		row
-		for row in items
-		if (row.get("item_type") or row.get("link_type")) == "Page" and row.get("link_to") == page
-	]
+	matches = [row for row in items if _plain_sidebar_link(row, "Page", page)]
 	link = matches[0] if matches else dict(type="Link", link_type="Page", link_to=page, icon="book-open")
 	kept = [row for row in items if row not in matches]
 	kept.insert(kept.index(anchor) + 1, link)
-	if kept == items and link.get("label") == "Customer Statements" and not link.get("child"):
+	if kept == items and link.get("label") and not link.get("child"):
 		return None
-	link.update(dict(label="Customer Statements", child=0))
+	link.update(dict(label=link.get("label") or "Customer Statements", child=0))
 	if site_layer and not matches:
 		link["added"] = 1
 	return kept
+
+
+def _plain_sidebar_link(row, kind, target):
+	"""A filtered list, routed shortcut or named custom link is a separate menu item."""
+	key = row.get("key")
+	return (
+		row.get("type") in (None, "", "Link")
+		and (row.get("item_type") or row.get("link_type")) == kind
+		and row.get("link_to") == target
+		and (not key or "|" in key)
+		and not any(row.get(field) for field in ("url", "filters", "route"))
+		and (key or not any(row.get(field) for field in ("route_options", "navigate_to_tab", "tab")))
+	)
