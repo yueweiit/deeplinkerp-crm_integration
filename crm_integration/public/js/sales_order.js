@@ -7,6 +7,8 @@ frappe.ui.form.on("Sales Order", {
 	},
 
 	refresh: function(frm) {
+		crm_integration.customer_statements.addBalanceButton(frm);
+		crm_integration.customer_statements.addShipmentButton(frm);
 		load_crm_integration_enabled(frm).then(function() {
 			refresh_crm_integration_ui(frm);
 		});
@@ -191,14 +193,14 @@ function restrict_fulfillment_creation(frm) {
 
 
 function can_create_delivery_note(frm) {
-	return ["Deliverable", "Partially Delivered"].includes(frm.doc.custom_process_status);
+	return ["Pending Final Payment", "Deliverable", "Partially Delivered"].includes(frm.doc.custom_process_status);
 }
 
 function show_delivery_note_block_message() {
 	frappe.msgprint({
-		title: __("无法创建销售出库"),
+		title: __("Cannot Prepare Delivery Note"),
 		indicator: "orange",
-		message: __("只有流程状态为 Deliverable 或 Partially Delivered 的销售订单才可以创建销售出库。")
+		message: __("A delivery note can be prepared when the order is pending final payment, deliverable or partially delivered.")
 	});
 }
 
@@ -227,11 +229,10 @@ function add_production_flow_buttons(frm) {
 		apply_primary_action_style("允许生产（1单）");
 	}
 
-	if (frm.doc.docstatus === 1 && process_status === "Pending Final Payment") {
-		frm.add_custom_button(__("核销尾款"), function() {
-			confirm_reconcile_final_payment(frm);
-		});
-		apply_primary_action_style("核销尾款");
+	if (frm.doc.docstatus === 1 && process_status === "Pending Final Payment" &&
+		frappe.model.can_read(crm_integration.customer_statements.doctype)) {
+		crm_integration.customer_statements.addShipmentButton(frm);
+		apply_primary_action_style("Review Shipment");
 	}
 }
 
@@ -452,46 +453,11 @@ function reject_sales_order(frm) {
 	);
 }
 
-function confirm_reconcile_final_payment(frm) {
-	const message = __("确认核销尾款？{0}/{1}", [
-		format_sales_order_currency(frm, frm.doc.advance_paid),
-		format_sales_order_currency(frm, frm.doc.grand_total)
-	]);
-
-	frappe.confirm(message, function() {
-		reconcile_final_payment(frm);
-	});
-}
-
-function reconcile_final_payment(frm) {
-	frappe.call({
-		method: "crm_integration.crm_integration.sales_order.reconcile_final_payment",
-		args: {
-			sales_order_name: frm.doc.name
-		},
-		freeze: true,
-		freeze_message: __("正在核销尾款..."),
-		callback: function(r) {
-			if (!r.message || r.message.status !== "success") {
-				return;
-			}
-
-			frappe.show_alert({ message: r.message.message, indicator: "green" });
-			frm.reload_doc();
-		}
-	});
-}
-
 function confirm_deposit_and_push_to_mes(frm) {
 	const open = () => window.CRMFinanceRelease.open([frm.doc.name], () => frm.reload_doc());
 	if (window.CRMFinanceRelease) return open();
 	return frappe.require("/assets/crm_integration/js/finance_release.js?v=0.0.7").then(open);
 }
-
-function format_sales_order_currency(frm, value) {
-	return format_currency(flt(value), frm.doc.currency || frappe.defaults.get_default("currency"));
-}
-
 
 function render_payment_entry_link_in_details(frm) {
 	if (!is_crm_integration_enabled(frm)) {

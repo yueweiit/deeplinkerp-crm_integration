@@ -1,0 +1,259 @@
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const test = require("node:test");
+const vm = require("node:vm");
+
+const dir = path.join(__dirname, "crm_integration/page/customer_statements");
+const read = (file) => fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+const clone = (object) => JSON.parse(JSON.stringify(object));
+const escape = (s) => String(s).replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+
+function fixture(granted = true) {
+	const forms = {};
+	const calls = [];
+	const routes = [];
+	const context = {
+		frappe: {
+			pages: { "customer-statements": {} },
+			ui: { form: { on: (name, handlers) => forms[name] = handlers } },
+			provide: () => {}, model: {},
+			defaults: { get_user_default: () => "MX" },
+			utils: { escape_html: escape, get_form_link: (type, name) => "/desk/" + type.toLowerCase().replaceAll(" ", "-") + "/" + encodeURIComponent(name) },
+			set_route: (...route) => routes.push(clone(route)),
+			new_doc: (doctype, values) => calls.push(clone([doctype,values])),
+			msgprint: (text) => calls.push(text),
+			call: async (args) => { calls.push(args); return { message: {} }; },
+			datetime: { get_today: () => "2026-12-07" },
+			boot: { lang: "en", sysdefaults: { currency_precision: "2" } },
+		},
+		__: (value, args = []) => value.replace(/\{(\d+)\}/g, (_, id) => args[id]),
+		crm_integration: { customer_statements: {} }, document: {},
+		$: () => ({ ready() {}, on() {} }), Intl, URLSearchParams,
+		requestAnimationFrame: () => {}, setTimeout, clearTimeout,
+	};
+	for (const right of ["read", "write", "create", "cancel", "submit", "delete"]) {
+		context.frappe.model["can_" + right] = () => granted;
+	}
+	context.window = context;
+	vm.createContext(context);
+	const pause = (filename) => vm.runInContext(read(filename), context, {filename});
+	pause(path.join(__dirname, "public/js/customer_statement_entry.js"));
+	pause(path.join(__dirname, "public/js/customer.js"));
+	const main = read(path.join(dir, "customer_statements.js")).replace(/\{% include "crm_integration\/crm_integration\/page\/customer_statements\/([^"]+)" %\}/g, (_, filename) => read(path.join(dir, filename)));
+	vm.runInContext(main, context);
+	return {context, forms, calls, routes, ui: context.crm_integration.customer_statements};
+}
+
+test("Customer form opens the scoped balances and a native unallocated receipt", () => {
+	const { forms, calls, routes } = fixture();
+	assert.equal(typeof forms.Customer?.refresh, "function");
+	const buttons = new Map();
+	forms.Customer.refresh({ doc: { doctype: "Customer", name: "C-A" }, add_custom_button: (label, fn) => buttons.set(label, fn) });
+	buttons.get("Customer Balance")();
+	assert.deepEqual(routes[0].flat(), ["customer-statements", "balances", "MX", "C-A"]);
+	buttons.get("Record Advance")();
+	assert.deepEqual(calls[0], ["Payment Entry", {company:"MX", payment_type:"Receive", party_type:"Customer", party:"C-A"}]);
+});
+
+test("Customer with no statement or receipt rights sees neither action", () => {
+	const { forms } = fixture(false);
+	assert.equal(typeof forms.Customer?.refresh, "function");
+	const buttons = [];
+	forms.Customer.refresh({doc:{doctype:"Customer", name:"A"}, add_custom_button: (label) => buttons.push(label)});
+	assert.deepEqual(buttons, []);
+});
+
+test("Pending Final Payment enters this order's shipment review and permits preparing a draft", () => {
+	const { context, routes } = fixture();
+	vm.runInContext(read(path.join(__dirname, "public/js/sales_order.js")), context);
+	const buttons = new Map();
+	context.cleanup_reject_cancel_button = () => {};
+	context.can_replace_cancel_with_reject = () => false;
+	const frm = {doc:{doctype:"Sales Order",name:"SO-1",docstatus:1,company:"MX",customer:"C-A",currency:"MXN",custom_process_status:"Pending Final Payment"},
+		_crm_integration_enabled:true, add_custom_button:(label,fn) => buttons.set(label,fn)};
+	context.add_production_flow_buttons(frm);
+	assert.ok(buttons.has("Review Shipment"));
+	buttons.get("Review Shipment")();
+	assert.deepEqual(routes[0].flat(), ["customer-statements","balance","MX","C-A","MXN","Sales Order","SO-1"]);
+	assert.equal(context.can_create_delivery_note(frm), true);
+});
+
+test("statement rows use versioned record rights, links, nullable money and escaped labels", () => {
+	const { ui } = fixture();
+	assert.equal(typeof ui.statementTable, "function");
+	const writable = {read:true,write:true,delete:true,submit:true,cancel:true,create:true};
+	const base = {name:"ST-001",customer:"<Z>",company:"MX",currency:"MXN",from_date:"2026-12-01",to_date:"2026-12-07",outstanding:0,overdue:null,unbilled:1100,advance:0,modified:"v1",permissions:writable};
+	const html = String(ui.statementTable([{...base,status:"Draft"}]));
+	assert.match(html,/ST-001/); assert.match(html,/&lt;Z&gt;/); assert.doesNotMatch(html,/<Z>/);
+	assert.match(html,/aria-label="Edit/); assert.match(html,/aria-label="Delete/);
+	assert.match(html,/0\.00/); assert.match(html,/—/);
+	for (const [status, allowed, blocked] of [["Issued","Download PDF","Delete"], ["Void","Reissue","Download PDF"]]) {
+		const row = ui.statementTable([{...base,status}]);
+		assert.ok(row.includes(allowed)); assert.ok(!row.includes('aria-label="' + blocked));
+	}
+	const restricted = ui.statementTable([{...base,status:"Draft",permissions:{read:true}}]);
+	assert.match(restricted,/aria-label="View/);
+	assert.doesNotMatch(restricted,/aria-label="(?:Edit|Delete)/);
+});
+
+test("detail tabs link to source documents, including settled historical orders", () => {
+	const { ui } = fixture();
+	assert.equal(typeof ui.ledgerTable,"function");
+	const data = {orders:[{name:"SO-100",date:"2026-11-02",amount:2300,status:"Completed"}],
+		receivables:[{doctype:"Sales Invoice",name:"SI-1",order:"SO-100",due_date:"2026-12-01",amount:60,settled:20,outstanding:40}]};
+	assert.match(ui.ledgerTable("orders",data,"MXN"),/href="\/desk\/sales-order\/SO-100"/);
+	assert.match(ui.ledgerTable("orders",data,"MXN"),/Completed/);
+	assert.match(ui.ledgerTable("receivables",data,"MXN"),/href="\/desk\/sales-invoice\/SI-1"/);
+});
+
+test("late filtered results cannot replace the newer statement list", async () => {
+	const {ui,context} = fixture();
+	assert.equal(typeof ui.StatementDesk,"function");
+	const arrivals = [];
+	const callbacks = [];
+	context.frappe.call = () => new Promise(resolve => callbacks.push(resolve));
+	const desk = Object.create(ui.StatementDesk.prototype);
+	Object.assign(desk, { listSequence:0, tab:"statements", filterValues:() => ({company:"MX"}),start:0,
+		listStatus() {}, renderRows(result) { arrivals.push(result.items[0].name); } });
+	const first = desk.loadList();
+	const second = desk.loadList();
+	callbacks[1]({message:{items:[{name:"NEW"}],total:1}});
+	await second;
+	callbacks[0]({message:{items:[{name:"OLD"}],total:1}});
+	await first;
+	assert.deepEqual(arrivals,["NEW"]);
+});
+
+test("shipment actions are locked to the reviewed version and cannot be double-submitted", async () => {
+	const { ui,context } = fixture();
+	assert.equal(typeof ui.ShipmentPanel,"function");
+	const panel = Object.create(ui.ShipmentPanel.prototype);
+	const review = {delivery_note:"DN-3",sales_order:"SO-2",version:"v1"};
+	let accept;
+	let count=0;
+	context.frappe.call = ({args}) => { count++; assert.deepEqual(clone(args),{delivery_note:"DN-3",sales_order:"SO-2",expected_version:"v1",mode:"Credit"}); return new Promise(resolve=> {accept=resolve;}); };
+	Object.assign(panel, {review,active:()=>true,render(){},refreshLedger(){},setBusy(){},updateProposal(){},notice(){},sequence:0});
+	const one=panel.mutate("release_shipment",{mode:"Credit"}, review);
+	const two=panel.mutate("release_shipment",{mode:"Credit"}, review);
+	assert.equal(count,1);
+	accept({message:{...review,version:"v2",released:true}});
+	await Promise.all([one,two]);
+	assert.equal(panel.review.version,"v2");
+	await panel.mutate("release_shipment",{mode:"Credit"},review);
+	assert.equal(count,1);
+});
+
+test("a proposed cash advance cannot release an unpaid batch until the server confirms application", () => {
+	const {ui}=fixture();
+	const panel=Object.create(ui.ShipmentPanel.prototype);
+	panel.review={currency:"MXN",mode:"Cash",can_apply:true,can_release:false,can_choose_mode:false,
+		shipment_amount:30000,required_before_delivery:30000,received_amount:10000,remaining_amount:20000,
+		advances:[{payment_entry:"PE-1",available_amount:8000},{payment_entry:"PE-2",available_amount:30000}]};
+	const values={payment:"0",amount:"8000",mode:null};
+	panel.root={querySelector:selector=>({value:values[selector.match(/="([^"]+)"/)[1]]})};
+	assert.equal(panel.proposal().missing,20000);
+	assert.equal(panel.proposal().valid,true);
+	assert.equal(panel.proposal().release,false);
+	values.amount="20000";
+	assert.equal(panel.proposal().valid,false);
+	values.payment="1";
+	assert.equal(panel.proposal().valid,true);
+	assert.equal(panel.proposal().release,false);
+	panel.review.received_amount=30000;
+	panel.review.can_release=true;
+	values.amount="";
+	assert.equal(panel.proposal().release,true);
+});
+
+test("choosing contractual credit is available only to an authorized reviewer", () => {
+	const {ui}=fixture();
+	const panel=Object.create(ui.ShipmentPanel.prototype);
+	panel.review={mode:null,can_release:false,can_choose_mode:false,shipment_amount:150,required_before_delivery:null,received_amount:0};
+	const input={mode:"Credit",payment:"",amount:""};
+	panel.root={querySelector:selector=>({value:input[selector.match(/="([^"]+)"/)[1]]})};
+	assert.equal(panel.proposal().release,false);
+	panel.review.can_choose_mode=true;
+	assert.equal(panel.proposal().release,true);
+	input.mode="Cash";
+	assert.equal(panel.proposal().release,false);
+});
+
+test("deleting a draft confirms its number and customer and sends the displayed version once", async () => {
+	const {ui,context}=fixture();
+	const desk=Object.create(ui.StatementDesk.prototype);
+	const doc={name:"ST-300",modified:"v7",customer:"<Acme>",status:"Draft",permissions:{delete:true}};
+	let yes,submitted=0,finish;
+	let prompt="";
+	context.frappe.confirm=(message,accept)=>{prompt=message;yes=accept;};
+	context.frappe.get_route=()=>["customer-statements"];
+	context.frappe.show_alert=()=>{};
+	context.frappe.call=({method,args})=>{submitted++;assert.match(method,/delete_draft$/);assert.deepEqual(clone(args),{name:"ST-300",expected_version:"v7"});return new Promise(resolve=>{finish=resolve;});};
+	Object.assign(desk,{pending:new Set(),docSequence:0,tab:"statements",loadList(){}});
+	desk.rowAction("delete",{...doc,status:"Issued"});assert.equal(yes,undefined);
+	desk.rowAction("delete",doc);
+	assert.match(prompt,/ST-300/);assert.match(prompt,/&lt;Acme&gt;/);
+	const one=yes();const two=yes();
+	assert.equal(submitted,1);
+	finish({message:{name:doc.name,deleted:true}});await Promise.all([one,two]);
+});
+
+test("stale draft saves keep the operator's form open with their input", async () => {
+	const {ui,context}=fixture();
+	const desk=Object.create(ui.StatementDesk.prototype);
+	const doc={name:"ST-1",modified:"v3",status:"Draft"};
+	const feedback=[];
+	const drawer={setBusy:()=>{},notice:msg=>feedback.push(msg),dialog:{hide(){throw Error("A rejected save must keep the input");}}};
+	Object.assign(desk,{pending:new Set(),drawer,docSequence:0,tab:"statements"});
+	context.frappe.call=async({args})=>{assert.equal(args.notes,"Entered adjustment");assert.equal(args.expected_version,"v3");throw {status:409};};
+	await desk.documentMutation("save_draft",doc,{notes:"Entered adjustment"},drawer);
+	assert.equal(desk.drawer,drawer);assert.match(feedback[0],/changed/);
+});
+
+test("delivery notes with multiple source orders require a choice before reviewing the batch", () => {
+	const {ui,routes,context}=fixture();
+	let accept;
+	context.frappe.prompt=(field,fn)=>{assert.deepEqual(clone(field.options),["","SO-A","SO-B"]);accept=fn;};
+	const doc={doctype:"Delivery Note",name:"DN-9",company:"MX",customer:"C",currency:"MXN",
+		items:[{against_sales_order:"SO-A"},{against_sales_order:"SO-A"},{against_sales_order:"SO-B"}]};
+	ui.reviewShipment({doc});assert.equal(routes.length,0);
+	accept({order:"SO-B"});
+	assert.deepEqual(routes[0].flat(),["customer-statements","balance","MX","C","MXN","Delivery Note","DN-9","SO-B"]);
+	doc.__unsaved=true;ui.reviewShipment({doc});assert.equal(routes.length,1);
+});
+
+test("ERPNext clearing the party while initializing a receipt restores only its originating customer", async () => {
+	const {ui,context,forms}=fixture();
+	vm.runInContext(read(path.join(__dirname, "public/js/payment_entry.js")),context);
+	let receipt;
+	context.frappe.new_doc=(doctype,opts,init)=>{
+		receipt={doctype,__islocal:1,...opts};init?.(receipt);
+	};
+	ui.recordAdvance("MX","C-A");
+	receipt.party=null;
+	const frm={doc:receipt,set_value:async(key,value)=>{receipt[key]=value;}};
+	await forms["Payment Entry"].party_type?.(frm);
+	assert.equal(receipt.party,"C-A");
+	receipt.party=null;
+	await forms["Payment Entry"].party_type?.(frm);
+	assert.equal(receipt.party,null);
+});
+
+test("a statement snapshot retains its recorded precision for detail rows and totals", () => {
+	const {ui}=fixture();
+	const data={precision:3,receivables:[{doctype:"Sales Invoice",name:"SI-12",amount:1.005,settled:0,outstanding:1.005}]};
+	const html=ui.ledgerTable("receivables",data,"USD");
+	assert.match(html,/1\.005/);
+	assert.match(html,/<tfoot>[\s\S]*1\.005/);
+});
+
+test("choosing cash terms keeps the same batch proposal through a partial advance", () => {
+	const {ui}=fixture();
+	const panel=Object.create(ui.ShipmentPanel.prototype);
+	panel.review={mode:null,can_choose_mode:true,delivery_note:"DN-1",sales_order:"SO-1"};
+	panel.updateProposal=()=>{};
+	panel.change({target:{dataset:{field:"mode"},value:"Cash"}});
+	assert.equal(panel.selectedMode(panel.review),"Cash");
+	assert.equal(panel.selectedMode({...panel.review,delivery_note:"DN-2"}),null);
+	assert.equal(panel.selectedMode({...panel.review,mode:"Credit",can_choose_mode:false}),"Credit");
+});
