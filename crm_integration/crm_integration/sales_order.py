@@ -3,25 +3,34 @@ import time
 
 import frappe
 import requests
-from requests.exceptions import RequestException
 from frappe import _
 from frappe.utils import cint, flt, now
 from frappe.utils.background_jobs import is_job_enqueued
 from frappe.utils.data import get_datetime
+from requests.exceptions import RequestException
 
 from crm_integration.crm_integration.integration_log import TRANSACTION_ERRORS, create_crm_log, update_crm_log
-from crm_integration.crm_integration.status_push_failure import status_failure_evidence, status_request_evidence
 from crm_integration.crm_integration.production_routing import (
-	DIRECT, MES, assert_order_route_schema, is_direct_fulfillment_order,
-	record_completed_route, validate_production_route,
+	DIRECT,
+	MES,
+	assert_order_route_schema,
+	is_direct_fulfillment_order,
+	record_completed_route,
+	validate_production_route,
 )
-from crm_integration.crm_integration.sales_order_identity import crm_sales_order_creation_lock, get_sales_order_names_by_crm_order_no
+from crm_integration.crm_integration.sales_order_identity import (
+	crm_sales_order_creation_lock,
+	get_sales_order_names_by_crm_order_no,
+)
 from crm_integration.crm_integration.settings import (
 	is_crm_integration_enabled,
 	is_crm_shipment_status_push_enabled,
 	throw_crm_integration_disabled,
 )
-
+from crm_integration.crm_integration.status_push_failure import (
+	status_failure_evidence,
+	status_request_evidence,
+)
 
 PENDING_CONFIRMATION = "Pending Confirmation"
 REJECTED = "Rejected"
@@ -193,7 +202,10 @@ def update_related_delivery_note_readiness_status(sales_order_name):
 
 
 def refresh_related_delivery_note_readiness_status(sales_order_name):
-	from crm_integration.crm_integration.shipment_statement import lock_related_draft_orders, refresh_order_draft_readiness
+	from crm_integration.crm_integration.shipment_statement import (
+		lock_related_draft_orders,
+		refresh_order_draft_readiness,
+	)
 	lock_related_draft_orders(sales_order_name)
 	try:
 		from mes_integration.mes_integration.delivery_note import (
@@ -1036,7 +1048,12 @@ def confirm_trade_finance_approval(sales_order):
 @frappe.whitelist(methods=["POST"])
 def confirm_deposit_and_push_to_mes(sales_order_name):
 	"""Validate the action and queue external synchronization after commit."""
-	from crm_integration.crm_integration.finance_release import AUDIT_EVENT, has_release_permission, read_order, review_order
+	from crm_integration.crm_integration.finance_release import (
+		AUDIT_EVENT,
+		has_release_permission,
+		read_order,
+		review_order,
+	)
 
 	# Recheck under the row lock so simultaneous confirmations share the existing job.
 	sales_order = read_order(sales_order_name, for_update=True)
@@ -1338,7 +1355,11 @@ def retry_trade_finance_approval(sales_order_name):
 def reconcile_final_payment(sales_order_name, delivery_note=None, mode=None, expected_version=None):
 	"""Existing Desk clients must select (or have exactly one) saved shipment."""
 	from crm_integration.crm_integration.finance_release import assert_production_released
-	from crm_integration.crm_integration.shipment_statement import get_shipment_drafts, get_shipment_review, release_shipment
+	from crm_integration.crm_integration.shipment_statement import (
+		get_shipment_drafts,
+		get_shipment_review,
+		release_shipment,
+	)
 
 	sales_order = frappe.get_doc("Sales Order", sales_order_name)
 	if not is_crm_integration_enabled(sales_order.get("company")):
@@ -1349,7 +1370,7 @@ def reconcile_final_payment(sales_order_name, delivery_note=None, mode=None, exp
 	if not delivery_note:
 		drafts = get_shipment_drafts(sales_order_name)
 		if len(drafts) != 1:
-			frappe.throw(_("请先保存本次发货草稿，再选择具体出库单核款。"))
+			frappe.throw(_("请保存本次发货草稿后选择需核款的出库单。"))
 		delivery_note = drafts[0]["delivery_note"]
 	if not expected_version:
 		expected_version = get_shipment_review(delivery_note, sales_order_name)["version"]

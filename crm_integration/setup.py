@@ -32,6 +32,16 @@ def sync_statement_sidebar():
 	if not frappe.db.exists("Workspace Sidebar", "Selling"):
 		return
 	sidebar = frappe.get_doc("Workspace Sidebar", "Selling", for_update=True)
+	if ensure_statement_sidebar_link(sidebar):
+		sidebar.save(ignore_permissions=True)
+
+
+def ensure_statement_sidebar_link(sidebar, method=None):
+	"""Keep the shared link in place when ERPNext creates or regenerates its sales menu."""
+	import frappe
+
+	if (sidebar.name or sidebar.title) != "Selling" or not frappe.db.exists("Page", "customer-statements"):
+		return False
 	items = list(sidebar.items)
 	anchor = next(
 		(
@@ -42,7 +52,7 @@ def sync_statement_sidebar():
 		None,
 	)
 	if not anchor:
-		return
+		return False
 	page = "customer-statements"
 	matches = [row for row in items if row.link_type == "Page" and row.link_to == page]
 	link = (
@@ -63,9 +73,9 @@ def sync_statement_sidebar():
 	kept = [row for row in items if row not in matches]
 	kept.insert(kept.index(anchor) + 1, link)
 	if kept == items and link.label == "Customer Statements" and not link.child:
-		return
+		return False
 	link.label, link.child = "Customer Statements", 0
 	for index, row in enumerate(kept, start=1):
 		row.idx = index
 	sidebar.set("items", kept)
-	sidebar.save(ignore_permissions=True)
+	return True

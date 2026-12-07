@@ -144,6 +144,23 @@ class TestStatementLifecycle(IntegrationTestCase):
 	def test_native_selling_sidebar_keeps_the_statement_next_to_sales_order(self):
 		from crm_integration.setup import sync_statement_sidebar
 
+		if not frappe.db.exists("Workspace Sidebar", "Selling"):
+			frappe.get_doc(
+				{
+					"doctype": "Workspace Sidebar",
+					"title": "Selling",
+					"app": "erpnext",
+					"items": [
+						{
+							"type": "Link",
+							"label": "Sales Order",
+							"link_type": "DocType",
+							"link_to": "Sales Order",
+						}
+					],
+				}
+			).insert()
+
 		def items():
 			return frappe.get_doc("Workspace Sidebar", "Selling").items
 
