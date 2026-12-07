@@ -104,10 +104,14 @@ function statementTable(items) {
 
 function balanceTable(items, company) {
 	const columns = [{title:__("Customer")},{title:__("Currency"), cls:"cs-currency"}, ...totalsColumns()];
-	const rows = items.map(row => [
-		deskLink(["balance",company,row.customer,row.currency],row.customer_name || row.customer), esc(row.currency),
-		...totalsColumns().map(col => money(row[col.key],row.currency)),
-	]);
+	const rows = items.map(row => {
+		const customer = row.customer_name || row.customer;
+		const identity = row.unavailable
+			? `${esc(customer)}<small class="cs-unavailable">${esc(__("Balance unavailable"))}</small>`
+			: deskLink(["balance",company,row.customer,row.currency],customer);
+		return [identity, esc(row.currency), ...totalsColumns().map(col =>
+			row.unavailable ? dash : money(row[col.key],row.currency,row.precision))];
+	});
 	return markupTable(columns,rows,"cs-balance-table");
 }
 

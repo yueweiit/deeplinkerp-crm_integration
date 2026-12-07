@@ -22,7 +22,7 @@
 			this.root.className = "cs-workbench cs-desk";
 			this.page.main.empty().append(this.root);
 			this.filters = {company:api.defaultCompany(),period:"all",query:"",customer:"",status:"",from_date:"",to_date:""};
-			this.start = 0;
+			this.resetPagination();
 			this.listSequence = 0;
 			this.detailSequence = 0;
 			this.docSequence = 0;
@@ -49,7 +49,8 @@
 				return;
 			}
 			const tab = route === "balances" ? "balances" : "statements";
-			if (this.tab !== tab || (tab === "balances" && customer && customer !== this.filters.customer)) this.start = 0;
+			const changingContext = tab === "balances" && company && (company !== this.filters.company || (customer || "") !== this.filters.customer);
+			if (this.tab !== tab || changingContext) this.resetPagination();
 			this.tab = tab;
 			if (route === "balances" && company) {
 				this.filters.company = company === "~" ? api.defaultCompany() : company;
@@ -87,7 +88,7 @@
 					const value = control.get_value() || "";
 					if (value === this.filters[fieldname]) return;
 					this.filters[fieldname] = value;
-					this.start = 0;
+					this.resetPagination();
 					this.loadList();
 				}},
 			});
@@ -104,7 +105,7 @@
 			select.value = this.filters[key];
 			select.onchange = () => {
 				this.filters[key] = select.value;
-				this.start = 0;
+				this.resetPagination();
 				if (key === "period") this.renderFilters();
 				this.loadList();
 			};
@@ -128,7 +129,7 @@
 				clearTimeout(this.searchTimer);
 				this.filters.query = input.value.trim();
 				this.listSequence++;
-				this.start = 0;
+				this.resetPagination();
 				this.searchTimer = setTimeout(() => this.loadList(),220);
 			};
 			host.append(search);
@@ -138,6 +139,14 @@
 				this.control(host,"Date","to_date",__("To Date"));
 			}
 			this.selectFilter(host,"status",__("Status"),[["",__("All Statuses")],["Draft",__("Draft")],["Issued",__("Issued")],["Void",__("Void")]]);
+		}
+		resetPagination() {
+			this.start = 0;
+			this.previousStarts = [];
+		}
+		previousPage() {
+			this.start = this.previousStarts.pop() ?? 0;
+			return this.loadList();
 		}
 		filterValues() {
 			const f = this.filters;
@@ -175,18 +184,17 @@
 			const statements = this.tab === "statements";
 			const rows = statements ? result.items || [] : result.rows || [];
 			this.rows = rows;
-			if (!rows.length && this.start > 0) {
-				this.start = Math.max(0,this.start-pageLength);
-				this.loadList();
+			if (!rows.length && this.start > 0 && !result.has_more) {
+				this.previousPage();
 				return;
 			}
 			const host = this.root.querySelector(".cs-list-results");
 			host.innerHTML = rows.length
 				? (statements ? statementTable(rows) : balanceTable(rows,this.filters.company))
 				: `<p class="cs-empty">${statements ? esc(__("No statements match these filters.")) : esc(__("No balances match these filters."))}</p>`;
-			const hasNext = statements ? this.start + rows.length < result.total : result.has_more;
-			this.nextStart = statements ? this.start + pageLength : result.next_start;
-			const count = statements ? (result.total === 1 ? __("1 statement") : __("{0} statements",[result.total || 0])) : (rows.length ? __("{0}–{1}",[this.start+1,this.start+rows.length]) : "");
+			this.nextStart = statements ? this.start + pageLength : Number(result.next_start);
+			const hasNext = statements ? this.start + rows.length < result.total : result.has_more && this.nextStart > this.start;
+			const count = statements ? (result.total === 1 ? __("1 statement") : __("{0} statements",[result.total || 0])) : (rows.length || this.start || hasNext ? __("Page {0}",[this.previousStarts.length+1]) : "");
 			this.root.querySelector(".cs-pagination").innerHTML = `<span>${esc(count)}</span><div>${this.start || hasNext ?
 				btn("previous",__("Previous"),{style:"btn-default",disabled:!this.start}) +
 				btn("next",__("Next"),{style:"btn-default",disabled:!hasNext}) : ""}</div>`;
@@ -346,8 +354,14 @@
 			}
 			switch (action) {
 				case "list-tab": return key === "balances" ? api.openBalances(this.filters.company) : frappe.set_route("customer-statements");
-				case "previous": this.start = Math.max(0,this.start-pageLength); return this.loadList();
-				case "next": this.start = this.nextStart; return this.loadList();
+				case "previous": return this.previousPage();
+				case "next":
+					if (this.nextStart > this.start) {
+						this.previousStarts.push(this.start);
+						this.start = this.nextStart;
+						return this.loadList();
+					}
+					break;
 				case "refresh-list": return this.loadList();
 				case "ledger-tab": this.ledgerTab = key; return this.renderLedger();
 				case "back": return api.openBalances(this.scope.company);

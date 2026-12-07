@@ -257,3 +257,38 @@ test("choosing cash terms keeps the same batch proposal through a partial advanc
 	assert.equal(panel.selectedMode({...panel.review,delivery_note:"DN-2"}),null);
 	assert.equal(panel.selectedMode({...panel.review,mode:"Credit",can_choose_mode:false}),"Credit");
 });
+
+function listDesk(ui) {
+	const elements={};
+	const desk=Object.create(ui.StatementDesk.prototype);
+	Object.assign(desk,{start:0,tab:"balances",filters:{company:"MX"},previousStarts:[],
+		root:{querySelector:selector=>elements[selector] ||= {innerHTML:""}},
+		loadList(){this.loaded=this.start;}});
+	return {desk,results:()=>elements[".cs-list-results"].innerHTML,nav:()=>elements[".cs-pagination"].innerHTML};
+}
+
+test("unverifiable balances stay on their page with a reason and no misleading figures or detail action", () => {
+	const {ui}=fixture();const {desk,results,nav}=listDesk(ui);
+	desk.renderRows({rows:[{customer:"C-A",currency:"MXN",outstanding:50,overdue:0,unbilled:0,advance:0},
+		{customer:"C-B",customer_name:"Secret & Co.",currency:"USD",unavailable:true,outstanding:999,overdue:0,advance:0,unbilled:0}],
+		has_more:true,next_start:31});
+	const second=results().split('data-index="1"')[1];
+	assert.match(second,/Secret &amp; Co\./);assert.match(second,/Balance unavailable/);
+	assert.equal((second.match(/>—</g) || []).length,4);
+	assert.doesNotMatch(second,/999|href="\/desk\/customer-statements\//);
+	assert.match(results(),/href="\/desk\/customer-statements\/balance\/MX\/C-A\/MXN"/);
+	assert.match(nav(),/data-action="next"/);assert.equal(desk.nextStart,31);
+});
+
+test("balance pagination remembers the server cursors when one page contains only unverifiable customers", () => {
+	const {ui}=fixture();const {desk}=listDesk(ui);
+	const click=action=>desk.dispatch({target:{closest:()=>({dataset:{action}})}});
+	const unavailable={customer:"C-B",currency:"MXN",unavailable:true};
+	desk.renderRows({rows:[unavailable],has_more:true,next_start:31});click("next");
+	assert.equal(desk.loaded,31);
+	desk.renderRows({rows:[unavailable],has_more:true,next_start:90});click("next");
+	assert.equal(desk.loaded,90);
+	desk.renderRows({rows:[unavailable],has_more:false,next_start:91});click("previous");
+	assert.equal(desk.loaded,31);
+	click("previous");assert.equal(desk.loaded,0);
+});
