@@ -26,56 +26,66 @@ def after_migrate():
 
 
 def sync_statement_sidebar():
-	"""Place the shared statement list next to Sales Order while preserving other links."""
+	"""Place the statement list beside Sales Order in the site's active navigation model."""
 	import frappe
 
-	if not frappe.db.exists("Workspace Sidebar", "Selling"):
+	if not frappe.db.exists("Page", "customer-statements"):
 		return
-	sidebar = frappe.get_doc("Workspace Sidebar", "Selling", for_update=True)
-	if ensure_statement_sidebar_link(sidebar):
-		sidebar.save(ignore_permissions=True)
+	if frappe.db.exists("DocType", "Custom Sidebar") and frappe.db.exists("DocType", "Sidebar"):
+		from frappe.desk.doctype.custom_sidebar.custom_sidebar import get_sidebar_layer, save_site_sidebar
+
+		current = get_sidebar_layer(layer="site", module="Selling")
+		rows = _statement_sidebar_items(current["items"], site_layer=True)
+		if rows is not None:
+			save_site_sidebar(module="Selling", items=rows, modified=current["modified"])
+	elif frappe.db.exists("Workspace Sidebar", "Selling"):
+		sidebar = frappe.get_doc("Workspace Sidebar", "Selling", for_update=True)
+		if ensure_statement_sidebar_link(sidebar):
+			sidebar.save(ignore_permissions=True)
 
 
 def ensure_statement_sidebar_link(sidebar, method=None):
-	"""Keep the shared link in place when ERPNext creates or regenerates its sales menu."""
+	"""Keep the link in place when a legacy Desk regenerates its sales menu."""
 	import frappe
 
 	if (sidebar.name or sidebar.title) != "Selling" or not frappe.db.exists("Page", "customer-statements"):
 		return False
-	items = list(sidebar.items)
+	if frappe.db.exists("DocType", "Sidebar"):
+		return False
+	rows = _statement_sidebar_items(sidebar.items)
+	if rows is None:
+		return False
+	sidebar.set("items", rows)
+	for index, row in enumerate(sidebar.items, start=1):
+		row.idx = index
+	return True
+
+
+def _statement_sidebar_items(items, *, site_layer=False):
+	page = "customer-statements"
 	anchor = next(
 		(
 			row
 			for row in items
-			if not row.child and row.link_type == "DocType" and row.link_to == "Sales Order"
+			if not row.get("child")
+			and (row.get("item_type") or row.get("link_type")) == "DocType"
+			and row.get("link_to") == "Sales Order"
 		),
 		None,
 	)
-	if not anchor:
-		return False
-	page = "customer-statements"
-	matches = [row for row in items if row.link_type == "Page" and row.link_to == page]
-	link = (
-		matches[0]
-		if matches
-		else sidebar.append(
-			"items",
-			{
-				"type": "Link",
-				"link_type": "Page",
-				"link_to": page,
-				"label": "Customer Statements",
-				"icon": "book-open",
-				"child": 0,
-			},
-		)
-	)
+	if anchor is None:
+		return None
+	matches = [
+		row
+		for row in items
+		if (row.get("item_type") or row.get("link_type")) == "Page" and row.get("link_to") == page
+	]
+	link = matches[0] if matches else dict(type="Link", link_type="Page", link_to=page, icon="book-open")
 	kept = [row for row in items if row not in matches]
 	kept.insert(kept.index(anchor) + 1, link)
-	if kept == items and link.label == "Customer Statements" and not link.child:
-		return False
-	link.label, link.child = "Customer Statements", 0
-	for index, row in enumerate(kept, start=1):
-		row.idx = index
-	sidebar.set("items", kept)
-	return True
+	if kept == items and link.get("label") == "Customer Statements" and not link.get("child"):
+		return None
+	link.update(dict(label="Customer Statements", child=0))
+	if site_layer and not matches:
+		link["added"] = 1
+	return kept
