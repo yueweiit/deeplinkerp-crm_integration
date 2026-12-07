@@ -17,7 +17,53 @@ def sync_custom_fields():
 
 def after_install():
 	sync_custom_fields()
+	sync_statement_sidebar()
 
 
 def after_migrate():
 	sync_custom_fields()
+	sync_statement_sidebar()
+
+
+def sync_statement_sidebar():
+	"""Place the shared statement list next to Sales Order while preserving other links."""
+	import frappe
+
+	if not frappe.db.exists("Workspace Sidebar", "Selling"):
+		return
+	sidebar = frappe.get_doc("Workspace Sidebar", "Selling", for_update=True)
+	items = list(sidebar.items)
+	anchor = next(
+		(
+			row
+			for row in items
+			if not row.child and row.link_type == "DocType" and row.link_to == "Sales Order"
+		),
+		None,
+	)
+	if not anchor:
+		return
+	page = "customer-statements"
+	matches = [row for row in items if row.link_type == "Page" and row.link_to == page]
+	link = (
+		matches[0]
+		if matches
+		else sidebar.append(
+			"items",
+			{
+				"type": "Link",
+				"link_type": "Page",
+				"link_to": page,
+				"label": "Customer Statements",
+				"icon": "book-open",
+				"child": 0,
+			},
+		)
+	)
+	kept = [row for row in items if row not in matches]
+	kept.insert(kept.index(anchor) + 1, link)
+	if kept == items and link.label == "Customer Statements" and not link.child:
+		return
+	link.label, link.child = "Customer Statements", 0
+	sidebar.set("items", kept)
+	sidebar.save(ignore_permissions=True)

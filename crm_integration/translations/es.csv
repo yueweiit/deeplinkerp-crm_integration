@@ -582,3 +582,191 @@ The MES rejection record is missing or does not match this ERP order.,Falta el r
 ERP 订单金额为零，无法推送 MES。请在 CRM 核对修订资格。可以修订时，请更正单价并同步到 ERP，再点击「允许生产」。,"El importe total del pedido en ERP es cero. Comprueba en CRM si el pedido se puede modificar. Si es posible, corrige los precios unitarios, sincroniza la modificación con ERP y vuelve a pulsar «Autorizar producción»."
 ERP 订单金额为零，无法推送 MES。请联系集成管理员核对 CRM/MES 状态和订单撤回资格。,El importe total del pedido en ERP es cero. Pide al administrador de la integración que compruebe el estado en CRM y MES y si es posible retirar el pedido.
 上次放行因订单金额为零被拦截。,El intento anterior de autorizar la producción se bloqueó porque el importe total del pedido era cero.
+Customer Statements,Estados de cuenta de clientes
+Customer Statement,Estado de cuenta del cliente
+Customer Account Statement,Estado de cuenta de cliente
+Outstanding Receivables,Cuentas por cobrar pendientes
+Overdue Receivables,Cuentas por cobrar vencidas
+Delivered and Unbilled,Entregas pendientes de facturar
+Available Advances,Anticipos disponibles
+Receivables,Cuentas por cobrar
+Internal Notes,Notas internas
+Issued At,Fecha de emisión
+Issued By,Emitido por
+Reason for Voiding,Motivo de anulación
+Statement Snapshot,Detalle del estado de cuenta
+Settled Amount,Importe liquidado
+Available Amount,Importe disponible
+No entries,Sin movimientos
+Select a company.,Seleccione una empresa.
+You do not have access to this customer statement.,No tiene acceso al estado de cuenta de este cliente.
+Choose a valid statement period.,Seleccione un período válido para el estado de cuenta.
+Select a customer and a currency.,Seleccione el cliente y la moneda.
+The original statement cannot be changed.,No se puede cambiar el estado de cuenta original.
+"Reissue the void statement for the same company, customer and currency.","Al volver a emitir, conserve la empresa, el cliente y la moneda del original."
+The statement changed. Save and review the draft before issuing it.,Los datos cambiaron. Guarde y revise el borrador antes de emitirlo.
+Enter a reason for voiding this statement.,Indique por qué se anula este estado de cuenta.
+Issued statements are frozen. Void and reissue to make a correction.,"El estado de cuenta emitido está cerrado. Para corregirlo, anúlelo y vuelva a emitirlo."
+Only draft statements can be deleted.,Solo se pueden eliminar borradores.
+This statement was changed by another user. Reload it to continue.,Otro usuario modificó el estado de cuenta. Vuelva a cargarlo.
+Invalid statement status.,Estado de cuenta no válido.
+Only draft statements can be edited.,Solo se pueden editar borradores.
+Only draft statements can be issued.,Solo se pueden emitir borradores.
+Only issued statements can be voided.,Solo se pueden anular estados de cuenta emitidos.
+Only void statements can be reissued.,Solo se pueden volver a emitir estados de cuenta anulados.
+Issue the statement before downloading its official PDF.,Emita el estado de cuenta antes de descargar el PDF oficial.
+A new draft was created.,Se creó un borrador.
+Advance Details,Detalle de anticipos
+Advance applied.,Anticipo aplicado.
+All Periods,Todos los períodos
+All Statuses,Todos los estados
+Applied Amount,Importe aplicado
+Apply Advance,Aplicar anticipo
+Apply {0} {1} from {2} to shipment {3} for order {4}?,¿Aplicar {0} {1} del cobro {2} a la entrega {3} del pedido {4}?
+Approved At,Fecha de autorización
+Approved By,Autorizado por
+Approved Shipment Fingerprint,Huella de la entrega aprobada
+Authorization,Autorización
+Chinese,Chino
+Choose a statement start date and end date.,Seleccione las fechas inicial y final.
+Choose a valid statement currency.,Seleccione una moneda válida.
+Confirm the proposed advance to apply it.,Confirme para aplicar el anticipo.
+Could not complete the action. Review the message and try again.,No se completó la operación. Revise el mensaje y vuelva a intentarlo.
+Could not load records.,No se pudieron cargar los registros.
+Could not open the statement.,No se pudo abrir el estado de cuenta.
+Could not refresh statement details.,No se pudo actualizar el detalle.
+Create a new draft from void statement {0}?,¿Crear un borrador a partir del estado de cuenta anulado {0}?
+Custom Range,Período personalizado
+Customer Balance,Saldo del cliente
+Customer Balances,Saldos de clientes
+Customer Preview,Vista para el cliente
+Customer Shipment Allocation,Asignación de cobro a entrega
+Customer Shipment Release Permission,Permiso financiero para autorizar entregas
+Customer Shipment Review,Revisión previa a la entrega
+Delete Draft,Eliminar borrador
+Delete draft {0} for {1}?,¿Eliminar el borrador {0} del cliente {1}?
+"Delivered, Unbilled",Entregado sin facturar
+Description,Descripción
+Draft,Borrador
+Draft deleted.,Se eliminó el borrador.
+Draft saved.,Borrador guardado.
+Due After Application,Pendiente después de aplicar
+Due Date,Vencimiento
+Edit,Editar
+Edit Statement Draft,Editar borrador
+End date must be on or after start date.,La fecha final debe ser igual o posterior a la inicial.
+English,Inglés
+Enter a customer ID or name.,Ingrese el código o nombre del cliente.
+From Date,Fecha inicial
+Historical Sales Orders,Historial de pedidos de venta
+Issue Statement,Emitir estado de cuenta
+Issue statement {0} for {1}? Its figures will be frozen.,¿Emitir el estado de cuenta {0} de {1}? Los importes quedarán fijos.
+Issued,Emitido
+Last Advance Application,Última aplicación de anticipo
+Loading…,Cargando…
+Mixed Payment Terms,Condiciones de pago mixtas
+New Statement,Nuevo estado de cuenta
+Next,Siguiente
+Of Which Overdue,"De los cuales, vencidos"
+On Credit,Crédito
+Open Receivables,Cuentas por cobrar pendientes
+Payment Before Shipment,Pago antes de la entrega
+Payment Terms Mode,Modalidad de pago
+Payment Terms Source,Origen de las condiciones
+Period,Período
+Prepare Delivery Note,Preparar entrega
+Receipt / adjustment,Cobro o ajuste
+Receipt Allocations,Asignaciones de cobros
+Received for Shipment,Cobrado para esta entrega
+Record Advance,Registrar anticipo
+Refresh Details,Actualizar detalle
+Refund,Reembolso
+Refund / adjustment,Reembolso o ajuste
+Reissue,Volver a emitir
+Release Shipment,Autorizar entrega
+Release shipment {0} for order {1} under {2}?,¿Autorizar la entrega {0} del pedido {1} con la condición {2}?
+Required Before Delivery,Importe exigible antes de la entrega
+Required Before Shipment,Exigible antes de esta entrega
+Retry,Reintentar
+Review Key,Clave de revisión
+Review Shipment,Revisar antes de entregar
+Review the latest shipment figures before trying again.,Revise los importes actualizados de la entrega.
+Save Draft,Guardar borrador
+Save the document before reviewing this shipment.,Guarde el documento antes de revisar la entrega.
+Select a company to view its records.,Seleccione la empresa para ver sus registros.
+Select a receipt and enter an amount within its available balance and the uncovered shipment amount.,Seleccione un cobro e indique un importe que no exceda su saldo disponible ni el pendiente de la entrega.
+"Select company, customer, currency and both dates.","Seleccione la empresa, el cliente, la moneda y ambas fechas."
+Shipment released.,Entrega autorizada.
+Source Document,Documento de origen
+Spanish,Español
+Statement No.,N.º de estado de cuenta
+Statement Period,Período del estado de cuenta
+Statement issued.,Estado de cuenta emitido.
+Statement voided.,Estado de cuenta anulado.
+Statements,Estados de cuenta
+The source records for this statement do not reconcile. Ask Accounts to review them.,Los documentos de origen no cuadran. Solicite una revisión a contabilidad.
+The statement start date must be on or before the end date.,La fecha inicial debe ser igual o anterior a la final.
+This statement changed. Reopen it to load the latest version.,El estado de cuenta cambió. Ábralo de nuevo para ver la última versión.
+To Date,Fecha final
+Unbilled Amount,Importe sin facturar
+View,Ver
+Void,Anulado
+Void Statement,Anular estado de cuenta
+Void {0},Anular {0}
+You need access to all source records and amounts for this customer statement.,Se requieren permisos para consultar todos los movimientos de este estado de cuenta.
+{0} statements,{0} estados de cuenta
+仅可分配本公司、本客户的已提交收款单。,Solo se pueden asignar cobros confirmados de la misma empresa y del mismo cliente.
+出库单与订单的公司或客户不一致。,La empresa o el cliente de la entrega no coincide con el pedido.
+出库单和销售订单币种不一致，请先在原生单据确认汇率和金额。,Las monedas de la entrega y del pedido son distintas. Revise el tipo de cambio y el importe en el documento de origen.
+历史发货币种与订单不一致，请先核对原单。,La moneda de una entrega anterior difiere de la del pedido. Revise los originales.
+原生收款单重算后的分配金额不一致，请核对。,La asignación no coincide tras recalcular el cobro. Revise el comprobante original.
+原生预收科目未生成订单分配，请核对收款科目。,La cuenta de anticipos no generó una asignación al pedido. Revise la cuenta de cobro.
+发货金额、付款条件或收款分配已有变动，请刷新核款后重试。,"Cambió el importe, la condición de pago o la asignación. Actualice la revisión."
+只能审核已保存且待提交的发货草稿。,Solo se pueden revisar entregas guardadas que estén en borrador.
+合并出库的金额无法分摊到销售订单，请拆分出库单。,No se puede distribuir el importe entre los pedidos. Divida la entrega.
+收款单未分配余额或销售订单可分配余额不足。,El saldo disponible del cobro o del pedido es insuficiente.
+收款账户与订单预收币种不一致，请先在原生单据确认。,La moneda de la cuenta de cobro difiere de la del anticipo del pedido. Revise el documento original.
+无权分配本笔收款。,No tiene permiso para asignar este cobro.
+无权核验该批实际使用的收款单。,No tiene permiso para revisar los cobros aplicados a esta entrega.
+无权读取本次发货核款所引用的收款单。,No tiene permiso para ver los cobros referidos en esta entrega.
+无权读取本次发货核款所需的金额或关联字段。,No tiene acceso a los importes o vínculos necesarios para revisar la entrega.
+本单含未关联销售订单的发货行，请先补全关联或拆单。,Hay partidas sin pedido de venta. Vincúlelas a su pedido o divida la entrega.
+本批发货前应收款尚未收足。,Falta cobrar parte del importe exigible para esta entrega.
+本次分配超过该批尚未覆盖的货款，或该批已放行。,La asignación supera el saldo pendiente de esta entrega o la entrega ya se autorizó.
+订单与客户尚无明确付款条件，请财务选择本批的放行方式。,No hay condiciones de pago definidas. Finanzas debe elegir la condición de esta entrega.
+订单付款条件的可分配余额不足，请核对付款计划。,El saldo asignable según las condiciones del pedido es insuficiente. Revise el calendario de pagos.
+订单存在其他币种的收款分配，请先在原生收款单核对后再放行。,El pedido tiene cobros asignados en otra moneda. Revise los cobros originales antes de autorizar.
+请从发货核款窗口保存财务审核。,Guarde la revisión financiera desde la revisión previa a la entrega.
+请财务明确本批采用现款或账期。,Finanzas debe indicar si esta entrega es de contado o a crédito.
+请输入大于零且符合币种精度的分配金额。,Ingrese un importe positivo con los decimales válidos para la moneda.
+请选择已保存的销售出库单。,Seleccione una entrega guardada.
+请选择这张出库单实际关联的销售订单。,Seleccione el pedido vinculado a esta entrega.
+负数发货金额须通过原生退货流程处理。,"Para un importe de entrega negativo, registre una devolución."
+选择的方式与已约定付款条件不符。,La modalidad elegida no coincide con las condiciones pactadas.
+销售出库 {0} 的订单 {1} 尚未完成本批财务放行，或货款、付款条件、已收款已变动，请重新核款。,"El pedido {1} de la entrega {0} aún no tiene autorización vigente. Revise los importes, las condiciones de pago y los cobros."
+销售订单尚未完成生产放行，或已结束发货。,El pedido aún no tiene autorización de producción o ya está entregado.
+销售订单已关闭、暂停、取消或尚未提交。,"El pedido está cerrado, en espera, cancelado o sin confirmar."
+需要发货财务放行权限。,Se requiere permiso financiero para autorizar entregas.
+Account Details,Detalle de la cuenta
+Advance Receipt,Comprobante de anticipo
+Applied Receipts,Cobros aplicados
+Could not load customer balances.,No se pudieron cargar los saldos de clientes.
+Could not load the shipment review.,No se pudo abrir la revisión previa a la entrega.
+Customer or statement number,Cliente o número de estado de cuenta
+No balances match these filters.,No hay saldos para estos filtros.
+No entries for this period.,No hay movimientos en este período.
+No statements match these filters.,No hay estados de cuenta para estos filtros.
+Prepare and save a delivery note to review this shipment.,Prepare y guarde la entrega para revisarla.
+Proposed Advance,Anticipo propuesto
+Reissued From,Estado de cuenta original
+Select a delivery note,Seleccione una entrega
+Select a receipt,Seleccione un cobro
+Select payment terms,Seleccione las condiciones de pago
+"Select the customer, currency and period, then refresh the details.","Seleccione cliente, moneda y período para actualizar el detalle."
+Shipment Review,Revisión previa a la entrega
+收款单在账簿中的可用预收余额不足。,El saldo disponible del anticipo en el libro es insuficiente.
+本发货草稿曾关联销售订单，请补全发货行的订单关联再提交。,Este borrador estaba vinculado a un pedido. Vuelva a vincular las partidas antes de confirmar.
+1 statement,1 estado de cuenta
+As of {0},Al {0}
+Preview,Vista previa
+Manage statement access through company and customer permissions.,Administre el acceso al estado de cuenta mediante permisos de empresa y cliente.

@@ -502,6 +502,41 @@ def _finance_data(company, customer, cutoff):
 		{**filters, "party_type": "Customer", "party": customer, "account_type": "Receivable", "delinked": 0},
 		list(PLE_FIELDS),
 	)
+	# ERPNext posts a customer advance booked in a separate liability account as
+	# credit minus debit in the PLE. Retain both legs of later invoice reconciliation.
+	separate = _read_parents(
+		PE,
+		{
+			**filters,
+			"party_type": "Customer",
+			"party": customer,
+			"book_advance_payments_in_separate_party_account": 1,
+		},
+		["name", "payment_type", "paid_from", "paid_to"],
+	)
+	party_accounts = {p.name: (p.paid_from if p.payment_type == "Receive" else p.paid_to) for p in separate}
+	if party_accounts:
+		liability = _read_parents(
+			PLE,
+			{
+				**filters,
+				"party_type": "Customer",
+				"party": customer,
+				"account_type": "Payable",
+				"delinked": 0,
+				"voucher_type": PE,
+				"voucher_no": ["in", sorted(party_accounts)],
+			},
+			list(PLE_FIELDS),
+		)
+		for row in liability:
+			if row.account != party_accounts[row.voucher_no]:
+				continue
+			if row.amount is None or row.amount_in_account_currency is None:
+				_incomplete()
+			row.amount = -_number(row.amount)
+			row.amount_in_account_currency = -_number(row.amount_in_account_currency)
+			entries.append(row)
 	sources = {(SI, doc.name): doc for doc in invoices}
 	keys = {(line.voucher_type, line.voucher_no) for line in entries}
 	if any(
@@ -762,6 +797,8 @@ def get_customer_balances(company, customer=None, currency=None, start=0, page_l
 		(DN, "customer", "currency", "posting_date"),
 		(SO, "customer", "currency", "transaction_date"),
 		(PLE, "party", "account_currency", "posting_date"),
+		(PE, "party", "paid_from_account_currency", "posting_date"),
+		(PE, "party", "paid_to_account_currency", "posting_date"),
 	):
 		if not names:
 			break
@@ -776,6 +813,12 @@ def get_customer_balances(company, customer=None, currency=None, start=0, page_l
 		if dt == PLE:
 			filters.update(
 				party_type="Customer", account_type="Receivable", delinked=0, voucher_type=["!=", SI]
+			)
+		if dt == PE:
+			filters.update(
+				party_type="Customer",
+				book_advance_payments_in_separate_party_account=1,
+				payment_type="Receive" if denomination == "paid_from_account_currency" else "Pay",
 			)
 		read = frappe.get_list if frappe.has_permission(dt, "read") else frappe.get_all
 		for row in read(

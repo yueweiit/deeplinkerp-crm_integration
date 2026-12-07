@@ -250,3 +250,191 @@ The MES rejection record is missing or does not match this ERP order.,MES 驳回
 ERP 订单金额为零，无法推送 MES。请在 CRM 核对修订资格。可以修订时，请更正单价并同步到 ERP，再点击「允许生产」。,ERP 订单金额为零，无法推送 MES。请在 CRM 核对修订资格。可以修订时，请更正单价并同步到 ERP，再点击「允许生产」。
 ERP 订单金额为零，无法推送 MES。请联系集成管理员核对 CRM/MES 状态和订单撤回资格。,ERP 订单金额为零，无法推送 MES。请联系集成管理员核对 CRM/MES 状态和订单撤回资格。
 上次放行因订单金额为零被拦截。,上次放行因订单金额为零被拦截。
+Customer Statements,客户对账单
+Customer Statement,客户对账单
+Customer Account Statement,客户对账单
+Outstanding Receivables,应收未收
+Overdue Receivables,逾期应收
+Delivered and Unbilled,已发货待开票
+Available Advances,可用预收款
+Receivables,应收明细
+Internal Notes,内部备注
+Issued At,出具时间
+Issued By,出具人
+Reason for Voiding,作废原因
+Statement Snapshot,出具明细
+Settled Amount,已结金额
+Available Amount,可用金额
+No entries,无明细
+Select a company.,请选择公司。
+You do not have access to this customer statement.,你没有查看此客户对账单的权限。
+Choose a valid statement period.,请选择有效的对账期间。
+Select a customer and a currency.,请选择客户和币种。
+The original statement cannot be changed.,不能更改原对账单。
+"Reissue the void statement for the same company, customer and currency.",重新出具时请保留原对账单的公司、客户和币种。
+The statement changed. Save and review the draft before issuing it.,对账资料已变化，请重新保存并核对草稿后再出具。
+Enter a reason for voiding this statement.,请填写对账单作废原因。
+Issued statements are frozen. Void and reissue to make a correction.,已出具的对账单已冻结。如需更正，请作废后重新出具。
+Only draft statements can be deleted.,只能删除草稿。
+This statement was changed by another user. Reload it to continue.,对账单已被其他用户修改，请重新加载。
+Invalid statement status.,对账单状态无效。
+Only draft statements can be edited.,只能编辑对账单草稿。
+Only draft statements can be issued.,只能出具草稿状态的对账单。
+Only issued statements can be voided.,只能作废已出具的对账单。
+Only void statements can be reissued.,只能重新出具已作废的对账单。
+Issue the statement before downloading its official PDF.,请先出具对账单，再下载正式 PDF。
+A new draft was created.,已创建新草稿。
+Advance Details,预收款明细
+Advance applied.,预收款已抵用。
+All Periods,全部期间
+All Statuses,全部状态
+Applied Amount,抵用金额
+Apply Advance,抵用预收款
+Apply {0} {1} from {2} to shipment {3} for order {4}?,将收款单 {2} 的 {0} {1} 抵用于订单 {4} 的本次发货 {3}？
+Approved At,放行时间
+Approved By,放行人
+Approved Shipment Fingerprint,发货审核指纹
+Authorization,授权
+Chinese,中文
+Choose a statement start date and end date.,请选择对账起止日期。
+Choose a valid statement currency.,请选择有效的对账币种。
+Confirm the proposed advance to apply it.,确认后将抵用这笔预收款。
+Could not complete the action. Review the message and try again.,操作未完成，请查看提示后重试。
+Could not load records.,未能加载记录。
+Could not open the statement.,未能打开对账单。
+Could not refresh statement details.,未能刷新对账明细。
+Create a new draft from void statement {0}?,根据已作废的对账单 {0} 创建新草稿？
+Custom Range,自定义期间
+Customer Balance,客户余额
+Customer Balances,客户余额
+Customer Preview,客户版预览
+Customer Shipment Allocation,客户发货收款分配
+Customer Shipment Release Permission,客户发货财务放行权限
+Customer Shipment Review,发货前核对
+Delete Draft,删除草稿
+Delete draft {0} for {1}?,确定删除客户 {1} 的草稿 {0}？
+"Delivered, Unbilled",已发未开票
+Description,摘要
+Draft,草稿
+Draft deleted.,草稿已删除。
+Draft saved.,草稿已保存。
+Due After Application,抵用后仍需收款
+Due Date,到期日
+Edit,编辑
+Edit Statement Draft,编辑对账单草稿
+End date must be on or after start date.,结束日期应等于或晚于开始日期。
+English,英语
+Enter a customer ID or name.,请输入客户编号或名称。
+From Date,开始日期
+Historical Sales Orders,历史销售订单
+Issue Statement,出具对账单
+Issue statement {0} for {1}? Its figures will be frozen.,出具客户 {1} 的对账单 {0}？出具后金额将冻结。
+Issued,已出具
+Last Advance Application,上次预收款抵用
+Loading…,加载中…
+Mixed Payment Terms,组合付款条件
+New Statement,新建对账单
+Next,下一页
+Of Which Overdue,其中逾期
+On Credit,账期
+Open Receivables,未结应收款
+Payment Before Shipment,发货前付款
+Payment Terms Mode,付款方式
+Payment Terms Source,付款条件依据
+Period,期间
+Prepare Delivery Note,准备发货单
+Receipt / adjustment,收款或调整
+Receipt Allocations,收款分配
+Received for Shipment,本批已收款
+Record Advance,登记预收款
+Refresh Details,刷新明细
+Refund,退款
+Refund / adjustment,退款或调整
+Reissue,重新出具
+Release Shipment,确认发货放行
+Release shipment {0} for order {1} under {2}?,按{2}条件放行订单 {1} 的发货单 {0}？
+Required Before Delivery,发货前应收款
+Required Before Shipment,本批发货前应收
+Retry,重试
+Review Key,核对编号
+Review Shipment,发货前核对
+Review the latest shipment figures before trying again.,请核对最新发货金额后重试。
+Save Draft,保存草稿
+Save the document before reviewing this shipment.,请先保存单据，再核对本次发货。
+Select a company to view its records.,请选择要查看的公司。
+Select a receipt and enter an amount within its available balance and the uncovered shipment amount.,请选择收款单，抵用金额应在可用余额和本批待收金额以内。
+"Select company, customer, currency and both dates.",请选择公司、客户、币种和起止日期。
+Shipment released.,本批发货已放行。
+Source Document,来源单据
+Spanish,西班牙语
+Statement No.,对账单号
+Statement Period,对账期间
+Statement issued.,对账单已出具。
+Statement voided.,对账单已作废。
+Statements,对账单
+The source records for this statement do not reconcile. Ask Accounts to review them.,来源单据金额不一致，请财务核对。
+The statement start date must be on or before the end date.,开始日期应等于或早于结束日期。
+This statement changed. Reopen it to load the latest version.,对账单已有更新，请重新打开查看。
+To Date,结束日期
+Unbilled Amount,未开票金额
+View,查看
+Void,已作废
+Void Statement,作废对账单
+Void {0},作废 {0}
+You need access to all source records and amounts for this customer statement.,你需要相应权限才能核对此对账单的全部来源金额。
+{0} statements,{0} 张对账单
+仅可分配本公司、本客户的已提交收款单。,仅可分配本公司、本客户的已提交收款单。
+出库单与订单的公司或客户不一致。,出库单与订单的公司或客户不一致。
+出库单和销售订单币种不一致，请先在原生单据确认汇率和金额。,出库单和销售订单币种不一致，请先在原生单据确认汇率和金额。
+历史发货币种与订单不一致，请先核对原单。,历史发货币种与订单不一致，请先核对原单。
+原生收款单重算后的分配金额不一致，请核对。,原生收款单重算后的分配金额不一致，请核对。
+原生预收科目未生成订单分配，请核对收款科目。,原生预收科目未生成订单分配，请核对收款科目。
+发货金额、付款条件或收款分配已有变动，请刷新核款后重试。,发货金额、付款条件或收款分配已有变动，请刷新核款后重试。
+只能审核已保存且待提交的发货草稿。,只能审核已保存且待提交的发货草稿。
+合并出库的金额无法分摊到销售订单，请拆分出库单。,合并出库的金额无法分摊到销售订单，请拆分出库单。
+收款单未分配余额或销售订单可分配余额不足。,收款单未分配余额或销售订单可分配余额不足。
+收款账户与订单预收币种不一致，请先在原生单据确认。,收款账户与订单预收币种不一致，请先在原生单据确认。
+无权分配本笔收款。,无权分配本笔收款。
+无权核验该批实际使用的收款单。,无权核验该批实际使用的收款单。
+无权读取本次发货核款所引用的收款单。,无权读取本次发货核款所引用的收款单。
+无权读取本次发货核款所需的金额或关联字段。,无权读取本次发货核款所需的金额或关联字段。
+本单含未关联销售订单的发货行，请先补全关联或拆单。,本单含未关联销售订单的发货行，请先补全关联或拆单。
+本批发货前应收款尚未收足。,本批发货前应收款尚未收足。
+本次分配超过该批尚未覆盖的货款，或该批已放行。,本次分配超过该批尚未覆盖的货款，或该批已放行。
+订单与客户尚无明确付款条件，请财务选择本批的放行方式。,订单与客户尚无明确付款条件，请财务选择本批的放行方式。
+订单付款条件的可分配余额不足，请核对付款计划。,订单付款条件的可分配余额不足，请核对付款计划。
+订单存在其他币种的收款分配，请先在原生收款单核对后再放行。,订单存在其他币种的收款分配，请先在原生收款单核对后再放行。
+请从发货核款窗口保存财务审核。,请从发货核款窗口保存财务审核。
+请财务明确本批采用现款或账期。,请财务明确本批采用现款或账期。
+请输入大于零且符合币种精度的分配金额。,请输入大于零且符合币种精度的分配金额。
+请选择已保存的销售出库单。,请选择已保存的销售出库单。
+请选择这张出库单实际关联的销售订单。,请选择这张出库单实际关联的销售订单。
+负数发货金额须通过原生退货流程处理。,负数发货金额须通过原生退货流程处理。
+选择的方式与已约定付款条件不符。,选择的方式与已约定付款条件不符。
+销售出库 {0} 的订单 {1} 尚未完成本批财务放行，或货款、付款条件、已收款已变动，请重新核款。,销售出库 {0} 的订单 {1} 尚未完成本批财务放行，或货款、付款条件、已收款已变动，请重新核款。
+销售订单尚未完成生产放行，或已结束发货。,销售订单尚未完成生产放行，或已结束发货。
+销售订单已关闭、暂停、取消或尚未提交。,销售订单已关闭、暂停、取消或尚未提交。
+需要发货财务放行权限。,需要发货财务放行权限。
+Account Details,往来明细
+Advance Receipt,预收款单
+Applied Receipts,已抵用的收款
+Could not load customer balances.,未能加载客户余额。
+Could not load the shipment review.,未能加载发货前核对。
+Customer or statement number,客户或对账单号
+No balances match these filters.,当前条件下没有客户余额。
+No entries for this period.,本期无明细。
+No statements match these filters.,当前条件下没有对账单。
+Prepare and save a delivery note to review this shipment.,请先准备并保存本批发货单。
+Proposed Advance,拟抵用预收款
+Reissued From,原对账单
+Select a delivery note,选择发货单
+Select a receipt,选择收款单
+Select payment terms,选择付款条件
+"Select the customer, currency and period, then refresh the details.",请选择客户、币种和期间，再刷新明细。
+Shipment Review,发货前核对
+收款单在账簿中的可用预收余额不足。,收款单在账簿中的可用预收余额不足。
+本发货草稿曾关联销售订单，请补全发货行的订单关联再提交。,本发货草稿曾关联销售订单，请补全发货行的订单关联再提交。
+1 statement,1 张对账单
+As of {0},截至 {0}
+Preview,预览
+Manage statement access through company and customer permissions.,请通过公司和客户权限管理对账单访问范围。
