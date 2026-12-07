@@ -11,6 +11,9 @@ p { margin:4px 0; } table { width:100%; border-collapse:collapse; }
 thead { display:table-header-group; } tr { page-break-inside:avoid; }
 th,td { padding:5px 6px; border-bottom:1px solid #dce2e9; text-align:left; }
 th { background:#eef3f8; } .num { text-align:right; white-space:nowrap; } .meta { color:#405469; }
+th.num { white-space:normal; }
+.advance-detail { display:block; margin-top:2px; font-size:9pt; color:#405469; white-space:normal; }
+.advance-detail b { white-space:nowrap; }
 </style>
 </head>
 <body>
@@ -28,14 +31,25 @@ th { background:#eef3f8; } .num { text-align:right; white-space:nowrap; } .meta 
 {% for source,title,columns in (
   ("receivables","Receivables",(("name","Document",false),("order","Sales Order",false),("due_date","Due Date",false),("amount","Amount",true),("settled","Settled Amount",true),("outstanding","Outstanding Amount",true))),
   ("deliveries","Delivered and Unbilled",(("name","Delivery Note",false),("order","Sales Order",false),("date","Date",false),("amount","Amount",true))),
-  ("advances","Available Advances",(("name","Document",false),("date","Date",false),("amount","Amount",true),("allocated","Allocated Amount",true),("available","Available Amount",true)))
+  ("advances","Advance Details",(("name","Document",false),("date","Date",false),("amount","Received Amount",true),("allocated","Allocated Amount",true),("available","Available Amount",true)))
 ) %}
 <h2>{{ t(title)|e }}</h2>
 <table>
 <thead><tr>{% for key,label,numeric in columns %}<th{% if numeric %} class="num"{% endif %}>{{ t(label)|e }}</th>{% endfor %}</tr></thead>
 <tbody>
 {% for row in data[source] %}<tr>
-{% for key,label,numeric in columns %}<td{% if numeric %} class="num"{% endif %}>{{ (money(row.get(key)) if numeric else (row.get(key) or "—"))|e }}</td>{% endfor %}
+{% for key,label,numeric in columns %}
+<td{% if numeric %} class="num"{% endif %}>{{ (money(row.get(key)) if numeric else (row.get(key) or "—"))|e }}
+  {% if source == "advances" %}
+    {% if key == "name" and row.get("status") %}<small class="advance-detail">{{ t(row.status)|e }}</small>{% endif %}
+    {% if key == "amount" %}
+      {% for field,caption in (("refunded","Refunded Amount"),("cancelled_amount","Cancelled Amount")) %}
+        {% if row.get(field)|float > 0 %}<small class="advance-detail">{{ t(caption)|e }} <b>{{ money(row[field])|e }}</b></small>{% endif %}
+      {% endfor %}
+    {% endif %}
+  {% endif %}
+</td>
+{% endfor %}
 </tr>{% else %}<tr><td colspan="{{ columns|length }}">{{ t("No entries")|e }}</td></tr>{% endfor %}
 </tbody>
 </table>

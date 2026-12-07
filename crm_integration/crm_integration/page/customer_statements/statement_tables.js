@@ -132,6 +132,20 @@ function ledgerTable(key, data, currency, withLinks = true) {
 		return names.filter(Boolean).map(name => docLink("Sales Order",name)).join(", ") || dash;
 	});
 	const date = text(__("Date"),row => dateText(row.date));
+	const advanceReceipt = text(__("Payment Entry"),row => {
+		const name = docLink(row.doctype || "Payment Entry",row.name);
+		return row.status ? `${name}<small class="cs-advance-detail">${esc(__(row.status,null,"Customer Account Statement"))}</small>` : name;
+	});
+	const received = amount(__("Received Amount",null,"Customer Account Statement"),"amount");
+	const receivedDetails = row => {
+		const adjustments = [
+			[row.refunded,__("Refunded Amount",null,"Customer Account Statement")],
+			[row.cancelled_amount,__("Cancelled Amount",null,"Customer Account Statement")],
+		];
+		return received.cell(row) + adjustments.filter(([value]) => Number(value) > 0).map(([value,label]) =>
+			`<small class="cs-advance-detail">${esc(label)} <b>${money(value,currency,data.precision)}</b></small>`
+		).join("");
+	};
 	const applications = row => {
 		const entries = (row.applications || []).filter(application => application?.delivery_note);
 		return entries.map(application => {
@@ -149,7 +163,7 @@ function ledgerTable(key, data, currency, withLinks = true) {
 	const definitions = {
 		receivables: [source(__("Receivable",null,"Customer Account Statement"),"Sales Invoice"),order,text(__("Due Date"),row => dateText(row.due_date)),amount(__("Amount"),"amount"),amount(__("Settled",null,"Customer Account Statement"),"settled"),amount(__("Outstanding",null,"Customer Account Statement"),"outstanding")],
 		deliveries: [source(__("Delivery Note"),"Delivery Note"),order,date,amount(__("Unbilled Amount"),"amount")],
-		advances: [source(__("Payment Entry"),"Payment Entry"),date,amount(__("Received Amount",null,"Customer Account Statement"),"amount"),amount(__("Allocated",null,"Customer Account Statement"),"allocated"),amount(__("Available",null,"Customer Account Statement"),"available")],
+		advances: [advanceReceipt,date,{...received,cell:receivedDetails},amount(__("Allocated",null,"Customer Account Statement"),"allocated"),amount(__("Available",null,"Customer Account Statement"),"available")],
 		transactions: [source(__("Source Document")),date,text(__("Description"),movement),amount(__("Amount"),"amount")],
 		orders: [source(__("Sales Order"),"Sales Order"),date,amount(__("Order Amount",null,"Customer Account Statement"),"amount"),text(__("Status"),row => esc(__(row.status || dash)))],
 	};

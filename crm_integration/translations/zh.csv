@@ -424,6 +424,11 @@ Credit Note,贷项通知单,Customer Account Statement
 Shipment,发货,Customer Account Statement
 Shipment Return,销售退货,Customer Account Statement
 Advance Applied,抵用预收款,Customer Account Statement
+Refunded,已全额退款,Customer Account Statement
+Partially Refunded,已部分退款,Customer Account Statement
+Cancelled,已取消,Customer Account Statement
+Refunded Amount,已退款金额,Customer Account Statement
+Cancelled Amount,已取消金额,Customer Account Statement
 Shipment Amount,本批发货金额,Customer Shipment Review
 另一笔发货核款正在更新收款或订单，请刷新后重试。,另一笔发货核款正在更新收款或订单，请刷新后重试。
 收款账户与订单币种不一致，请先在原生单据确认。,收款账户与订单币种不一致，请先在原生单据确认。
