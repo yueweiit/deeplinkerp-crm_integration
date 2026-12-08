@@ -13,6 +13,10 @@
 				"ledgerTabs": "readonly",
 				"link": "readonly",
 				"metricStrip": "readonly",
+				"nextTableSort": "readonly",
+				"sortFocus": "readonly",
+				"showPendingCardSort": "readonly",
+				"sortLedger": "readonly",
 				"right": "readonly",
 				"statementTable": "readonly",
 				"tabButton": "readonly"
@@ -34,6 +38,7 @@
 				"metricStrip": "readonly",
 				"right": "readonly",
 				"statementModule": "readonly",
+				"sortLedger": "readonly",
 				"statusBadge": "readonly",
 				"tabButton": "readonly"
 			}

@@ -302,6 +302,128 @@ class TestStatementLifecycle(IntegrationTestCase):
 				self.assertEqual(layer("user")["modified"], user_version)
 			self.assertEqual(custom_rows(), original)
 
+	def test_sorted_saved_statement_totals_cover_filtered_documents_beyond_the_page(self):
+		previous = frappe.db.get_default("currency_precision")
+		frappe.db.set_default("currency_precision", "3")
+		self.addCleanup(frappe.db.set_default, "currency_precision", previous)
+		self.amount = 30
+		low = self.draft()
+		self.amount = 70
+		high = self.draft()
+		self.amount = 21.234
+		other = api.save_draft(self.company, self.customer, "USD", *self.args[-2:])["document"]
+		self.amount = 400
+		voided = self.draft()
+		issued = api.issue_statement(voided.name, voided.modified)["document"]
+		api.void_statement(voided.name, issued["modified"], "Superseded")
+
+		def page(start=0):
+			return api.list_statements(
+				self.company,
+				self.customer,
+				"Draft",
+				*self.args[-2:],
+				start=start,
+				page_length=1,
+				sort_by="outstanding",
+				sort_order="desc",
+			)
+
+		first, second, third = page(), page(1), page(2)
+		self.assertEqual(
+			[item["items"][0].name for item in (first, second, third)], [high.name, low.name, other["name"]]
+		)
+		self.assertEqual(first["total"], 3)
+		self.assertEqual(first["totals"], second["totals"])
+		self.assertEqual(
+			[
+				(r["currency"], r["outstanding"], r["overdue"], r["unbilled"], r["advance"])
+				for r in first["totals"]
+			],
+			[("MXN", 100, 20, 16, 10), ("USD", 21.234, 10, 8, 5)],
+		)
+		self.assertEqual((third["items"][0].outstanding, third["items"][0].precision), (21.234, 3))
+		for row in first["totals"]:
+			self.assertEqual(
+				row["precision"],
+				frappe.get_precision("Sales Invoice", "grand_total", currency=row["currency"]),
+			)
+		match = api.list_statements(self.company, query=high.name, status="Draft")
+		self.assertEqual((match["total"], match["totals"][0]["outstanding"]), (1, 70))
+		for bad in (dict(sort_by="owner"), dict(sort_order="sideways"), dict(sort_by=["currency"])):
+			with self.subTest(bad=bad), self.assertRaises(frappe.ValidationError):
+				api.list_statements(self.company, **bad)
+
+	def test_frozen_unknowns_sort_last_and_affect_only_their_own_currency_and_amount(self):
+		def issue(currency="MXN", **amounts):
+			args = (self.company, self.customer, currency, *self.args[-2:])
+			data = self._ledger(*args)
+			data["totals"].update(amounts)
+			with patch("crm_integration.crm_integration.statement_ledger.build_statement", return_value=data):
+				draft = frappe._dict(api.save_draft(*args)["document"])
+				return frappe._dict(api.issue_statement(draft.name, draft.modified)["document"])
+
+		unknown = issue(unbilled=None, advance=None)
+		zero = issue(unbilled=0)
+		credit = issue(unbilled=-3)
+		legacy = issue(unbilled=4)
+		dollars = issue("USD", unbilled=7)
+		self.assertEqual(frappe.db.get_value(DOCTYPE, unknown.name, "unbilled"), 0)
+		self.assertIsNone(api.get_statement(unknown.name)["data"]["totals"]["unbilled"])
+		legacy_data = api.get_statement(legacy.name)["data"]
+		del legacy_data["totals"]["unbilled"]
+		frappe.db.set_value(DOCTYPE, legacy.name, "snapshot_json", encode_snapshot(legacy_data))
+
+		for direction, expected in (
+			("asc", [credit, zero, legacy, dollars, unknown]),
+			("desc", [dollars, legacy, zero, credit, unknown]),
+		):
+			pages = [
+				api.list_statements(
+					self.company,
+					self.customer,
+					"Issued",
+					start=start,
+					page_length=2,
+					sort_by="unbilled",
+					sort_order=direction,
+				)
+				for start in (0, 2, 4)
+			]
+			rows = [row for page in pages for row in page["items"]]
+			self.assertEqual([row.name for row in rows], [doc.name for doc in expected])
+			self.assertEqual((rows[-1].unbilled, rows[-1].advance), (None, None))
+			self.assertNotIn("snapshot_json", rows[-1])
+			self.assertEqual(next(row.unbilled for row in rows if row.name == legacy.name), 4)
+			self.assertTrue(
+				all(page["total"] == 5 and page["totals"] == pages[0]["totals"] for page in pages)
+			)
+			pesos, usd = pages[0]["totals"]
+			self.assertEqual((pesos["outstanding"], pesos["unbilled"], pesos["advance"]), (280, None, None))
+			self.assertEqual((usd["outstanding"], usd["unbilled"], usd["advance"]), (70, 7, 5))
+
+	def test_masked_archive_values_do_not_participate_in_totals_or_sorting(self):
+		self.draft()
+		meta = frappe.get_meta(DOCTYPE)
+		for field, query_field in (
+			("advance", "advance"),
+			("snapshot_json", "outstanding"),
+			("customer", "customer"),
+			("currency", "modified"),
+		):
+			masked = [frappe._dict(fieldname=field, fieldtype=meta.get_field(field).fieldtype)]
+			with self.subTest(field=field), patch.object(meta, "get_masked_fields", return_value=masked):
+				with self.assertRaises(frappe.PermissionError):
+					api.list_statements(self.company, sort_by=query_field)
+				if field in ("advance", "snapshot_json"):
+					result = api.list_statements(self.company)
+					check = ("advance",) if field == "advance" else api.AMOUNTS
+					for key in check:
+						self.assertIsNone(result["items"][0][key])
+						self.assertIsNone(result["totals"][0][key])
+					if field == "advance":
+						self.assertEqual(result["totals"][0]["outstanding"], self.amount)
+
 	def test_list_search_count_and_company_customer_permissions(self):
 		first, second = self.draft(), self.draft()
 		results = api.list_statements(self.company, self.customer, "Draft", *self.args[-2:], page_length=1)
@@ -339,7 +461,8 @@ class TestStatementLifecycle(IntegrationTestCase):
 			add_docshare(DOCTYPE, first.name, everyone=1)
 		frappe.set_user(email)
 		try:
-			self.assertEqual(api.list_statements(self.company, first.name)["total"], 0)
+			blocked = api.list_statements(self.company, first.name)
+			self.assertEqual((blocked["total"], blocked["totals"]), (0, []))
 			with self.assertRaises(frappe.PermissionError):
 				api.get_statement(second.name)
 			with self.assertRaises(frappe.PermissionError):

@@ -822,3 +822,12 @@ Request ID,ID de solicitud
 请保存本次发货草稿后选择需核款的出库单。,Guarde el borrador de esta entrega y seleccione el documento para verificar el cobro.
 销售出库草稿待本批财务放行。财务确认后请重新预览并重试本事件。,El borrador de entrega está pendiente de la autorización de Finanzas. Una vez autorizado vuelva a generar la vista previa y reintente el evento.
 销售订单当前流程尚未允许发货。,El estado actual del pedido de venta todavía no permite la entrega.
+Only show customers with activity,Solo mostrar clientes con movimientos
+Balance total (all results),Total de saldos filtrados
+Statement amount total,Total de importes de los estados de cuenta
+Order amount total,Total de importes de pedidos
+Sort by,Ordenar por,Customer Account Statement
+Ascending,Ascendente
+Descending,Descendente
+Last Modified,Última modificación
+Reverse sort order ({0}),Invertir orden ({0})

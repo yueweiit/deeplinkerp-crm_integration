@@ -4,6 +4,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import Decimal
 from functools import lru_cache
+from itertools import groupby
 
 import frappe
 from frappe import _
@@ -13,14 +14,18 @@ from frappe.permissions import (
 	has_controller_permissions,
 	has_user_permission,
 )
-from frappe.utils import flt, getdate, today
+from frappe.utils import cint, flt, getdate, today
 
+from crm_integration.crm_integration.doctype.customer_account_statement.customer_account_statement import (
+	AMOUNTS,
+)
 from crm_integration.crm_integration.finance_release import readable_fields
 from crm_integration.crm_integration.statement_access import DOCTYPE, require_context
 
 SI, DN, SO = "Sales Invoice", "Delivery Note", "Sales Order"
 PE, JE, PLE = "Payment Entry", "Journal Entry", "Payment Ledger Entry"
 ZERO = Decimal(0)
+BALANCE_AMOUNTS = ("actual_due", *AMOUNTS)
 
 
 def _number(value):
@@ -1114,6 +1119,19 @@ def _book(company, customer, cutoff):
 	return financial, deliveries, order_history, precision
 
 
+def _balance_amounts(data, open_deliveries):
+	def total(rows, key):
+		return float(sum((_number(row[key]) for row in rows), ZERO))
+
+	return dict(
+		actual_due=data.get("actual_due", 0.0),
+		outstanding=total(data["receivables"], "outstanding"),
+		overdue=float(data["overdue"]),
+		unbilled=None if data.get("unbilled_unavailable") else total(open_deliveries, "amount"),
+		advance=total(data["advances"], "available"),
+	)
+
+
 def _statement(company, customer, currency, start, end, book):
 	financial, deliveries, orders, precision = book
 	data = financial.get(currency, _bucket())
@@ -1122,9 +1140,6 @@ def _statement(company, customer, currency, start, end, book):
 	advances = data["advances"]
 	start, end = start.isoformat(), end.isoformat()
 
-	def total(rows, key):
-		return float(sum((_number(row[key]) for row in rows), ZERO))
-
 	return dict(
 		company=company,
 		customer=customer,
@@ -1132,13 +1147,7 @@ def _statement(company, customer, currency, start, end, book):
 		precision=precision(currency),
 		from_date=start,
 		to_date=end,
-		totals=dict(
-			actual_due=data.get("actual_due", 0.0),
-			outstanding=total(receivables, "outstanding"),
-			overdue=float(data["overdue"]),
-			unbilled=None if data.get("unbilled_unavailable") else total(open_deliveries, "amount"),
-			advance=total(advances, "available"),
-		),
+		totals=_balance_amounts(data, open_deliveries),
 		receivables=receivables,
 		deliveries=open_deliveries,
 		advances=advances,
@@ -1157,9 +1166,89 @@ def build_statement(company, customer, currency, from_date, to_date):
 	return _statement(company, customer, currency, start, end, _book(company, customer, end))
 
 
+def list_order(sort_by, sort_order, allowed, default_field, default_order):
+	field = default_field if sort_by is None or sort_by == "" else sort_by
+	if field is not None and (not isinstance(field, str) or field not in allowed):
+		frappe.throw(_("Invalid sort field."))
+	direction = default_order if sort_order is None or sort_order == "" else sort_order
+	if not isinstance(direction, str) or direction.lower() not in ("asc", "desc"):
+		frappe.throw(_("Invalid sort direction."))
+	return field, direction.lower()
+
+
+def _balance_totals(indexed_rows):
+	totals = {}
+	for _index, row in indexed_rows:
+		currency = row["currency"]
+		if currency not in totals:
+			totals[currency] = dict(
+				currency=currency, precision=row["precision"], **dict.fromkeys(BALANCE_AMOUNTS, ZERO)
+			)
+		total = totals[currency]
+		for key in BALANCE_AMOUNTS:
+			if row[key] is None:
+				total[key] = None
+			elif total[key] is not None:
+				total[key] += _number(row[key])
+	for total in totals.values():
+		for key in BALANCE_AMOUNTS:
+			if total[key] is not None:
+				total[key] = flt(total[key], total["precision"])
+	return [totals[currency] for currency in sorted(totals)]
+
+
+def _balance_page(indexed_rows, candidate_count, start, page_length, filter_activity, sort_by, descending):
+	if sort_by:
+		# Preserve the original (customer ID, currency) order for ties in both directions.
+		def sort_key(entry):
+			value = entry[1][sort_by]
+			present = value is not None
+			return (
+				present if descending else not present,
+				value.casefold() if isinstance(value, str) else value,
+			)
+
+		ordered = sorted(indexed_rows, key=sort_key, reverse=descending)
+		page = [row for _, row in ordered[start : start + page_length]]
+		next_start = start + len(page)
+		has_more = next_start < len(ordered)
+	else:
+		# Existing callers advance through raw candidate positions, including hidden/inactive rows.
+		stop = candidate_count if filter_activity else min(candidate_count, start + page_length)
+		page, next_start = [], max(start, stop)
+		for index, row in indexed_rows:
+			if index < start:
+				continue
+			if index >= stop:
+				break
+			if len(page) == page_length:
+				next_start = index
+				break
+			page.append(row)
+		has_more = next_start < candidate_count
+	return dict(rows=page, has_more=has_more, next_start=next_start)
+
+
 @frappe.whitelist()
-def get_customer_balances(company, customer=None, currency=None, start=0, page_length=25):
+def get_customer_balances(
+	company,
+	customer=None,
+	currency=None,
+	start=0,
+	page_length=25,
+	only_with_activity=0,
+	sort_by=None,
+	sort_order=None,
+):
 	require_context(company)
+	sort_by, sort_order = list_order(
+		sort_by,
+		sort_order,
+		("customer_name", "currency", *BALANCE_AMOUNTS),
+		"customer_name" if sort_order else None,
+		"asc",
+	)
+	filter_activity = bool(cint(only_with_activity))
 	if customer is not None and not isinstance(customer, str):
 		frappe.throw(_("Enter a customer ID or name."))
 	if currency:
@@ -1221,40 +1310,41 @@ def get_customer_balances(company, customer=None, currency=None, start=0, page_l
 		):
 			if row[party] in names and row[denomination]:
 				pairs.add((row[party], row[denomination]))
-	page = sorted(pair for pair in pairs if pair[0] in names)[start : start + page_length + 1]
-	rows, books = [], {}
+	candidates = sorted(pairs)
+	indexed_rows = []
 	precision_for = _precision()
-	hidden = set()
-	for party, denomination in page[:page_length]:
-		if party in hidden:
-			continue
-		if party not in books:
-			mute_before = frappe.flags.mute_messages
+	for party, party_pairs in groupby(enumerate(candidates), key=lambda indexed: indexed[1][0]):
+		mute_before = frappe.flags.mute_messages
+		try:
+			frappe.flags.mute_messages = True
 			try:
-				frappe.flags.mute_messages = True
-				try:
-					require_context(company, party)
-				except frappe.PermissionError:
-					hidden.add(party)
-					continue
-				books[party] = _book(company, party, cutoff)
-			except frappe.PermissionError, StatementSourceMismatch:
-				books[party] = None
-			finally:
-				frappe.flags.mute_messages = mute_before
-		row = dict(customer=party, customer_name=names[party], currency=denomination)
-		if books[party] is None:
-			row.update(
-				unavailable=True,
-				precision=precision_for(denomination),
-				actual_due=None,
-				outstanding=None,
-				overdue=None,
-				unbilled=None,
-				advance=None,
-			)
-		else:
-			statement = _statement(company, party, denomination, cutoff, cutoff, books[party])
-			row.update(statement["totals"], precision=statement["precision"])
-		rows.append(row)
-	return dict(rows=rows, has_more=len(page) > page_length, next_start=start + min(len(page), page_length))
+				require_context(company, party)
+			except frappe.PermissionError:
+				continue
+			book = _book(company, party, cutoff)
+		except frappe.PermissionError, StatementSourceMismatch:
+			book = None
+		finally:
+			frappe.flags.mute_messages = mute_before
+		for index, (_party, denomination) in party_pairs:
+			row = dict(customer=party, customer_name=names[party], currency=denomination)
+			if book is None:
+				amounts = dict.fromkeys(BALANCE_AMOUNTS)
+				row["unavailable"] = True
+			else:
+				financial, deliveries, _orders, _book_precision = book
+				amounts = _balance_amounts(
+					financial.get(denomination, _bucket()), deliveries.get(denomination, [])
+				)
+			row.update(amounts, precision=precision_for(denomination))
+			if not filter_activity or _has_activity(row):
+				indexed_rows.append((index, row))
+	page = _balance_page(
+		indexed_rows, len(candidates), start, page_length, filter_activity, sort_by, sort_order == "desc"
+	)
+	return dict(**page, totals=_balance_totals(indexed_rows), count=len(indexed_rows))
+
+
+def _has_activity(row):
+	values = (row[key] for key in BALANCE_AMOUNTS)
+	return any(value is None or flt(value, row["precision"]) != 0 for value in values)

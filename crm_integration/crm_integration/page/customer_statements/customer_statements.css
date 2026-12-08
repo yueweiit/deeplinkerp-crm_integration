@@ -25,6 +25,8 @@
 .cs-filter { display: flex; flex: 0 1 145px; min-width: 100px; max-width: 100%; margin: 0; flex-direction: column; }
 .cs-filter.cs-company, .cs-filter.cs-customer { flex-basis: 210px; }
 .cs-filter.cs-search { flex-basis: 230px; }
+.cs-activity-filter { display: inline-flex; align-items: center; align-self: flex-end; gap: 7px; min-height: 30px; margin: 0; font-weight: normal; cursor: pointer; }
+.cs-activity-filter input { margin: 0; }
 .cs-filter label, .cs-filter > span, .cs-proposal label, .cs-choice { color: var(--cs-muted); font-weight: normal; margin: 0 0 3px; }
 .cs-filter .frappe-control, .cs-filter .form-group { margin-bottom: 0; }
 .cs-filter .form-control, .cs-proposal .form-control, .cs-ship-heading .form-control, .cs-choice .form-control { font-size: inherit; min-height: 30px; max-width: 100%; }
@@ -34,6 +36,13 @@
 	vertical-align: middle; overflow-wrap: anywhere; text-align: left; line-height: 1.35;
 }
 .cs-table thead th { font-weight: 600; background: var(--cs-soft); }
+.cs-table .cs-sort-heading { border: 0; padding: 3px 0; width: 100%; background: transparent; color: inherit; font: inherit; text-align: inherit; overflow-wrap: anywhere; }
+.cs-sort-heading span { margin-inline-start: .18em; color: var(--cs-muted); }
+.cs-table th[aria-sort] .cs-sort-heading span, .cs-sort-heading:hover { color: var(--cs-link); }
+.cs-card-sort { display: none; align-items: end; gap: 6px; margin: 0 0 7px; }
+.cs-card-sort label { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; margin: 0; font-weight: 500; }
+.cs-card-sort select { width: auto; max-width: 100%; min-width: 0; }
+.cs-card-sort .cs-sort-direction { flex-shrink: 0; min-height: 28px; }
 .cs-table tbody tr:hover { background: var(--control-bg-on-gray, var(--cs-soft)); }
 .cs-table .cs-money, .cs-table .cs-money .cs-value, .cs-metrics dd {
 	text-align: right; font-variant-numeric: tabular-nums; font-feature-settings: "tnum";
@@ -100,7 +109,8 @@
 .cs-proposal .cs-action { min-height: 30px; margin-bottom: 3px; }
 .cs-note { margin: 8px 0 0; white-space: pre-line; overflow-wrap: anywhere; }
 .cs-ledger .cs-tabs, .cs-drawer .cs-tabs { margin-bottom: 8px; }
-.cs-ledger-table tfoot { background-color: var(--cs-soft); font-weight: 600; }
+.cs-table tfoot { background-color: var(--cs-soft); font-weight: 600; }
+.cs-table tfoot th, .cs-table tfoot td { border-top: 1px solid var(--cs-line); }
 .cs-preview .cs-ledger-table + h5 { margin-top: 16px; }
 .cs-drawer .modal-dialog { position: fixed; right: 0; top: 0; bottom: 0; width: min(54vw, 780px); max-width: 100%; height: 100%; margin: 0; }
 .cs-drawer .modal-content { height: 100%; display: flex; flex-direction: column; border: 0; border-radius: 0; }
@@ -120,9 +130,17 @@ body:has(.cs-drawer.show):not(:has(.modal.show:not(.cs-drawer))) .modal-backdrop
 .cs-drawer-open .cs-statement-table :is(.cs-currency,.cs-money,.cs-actions) { display: none; }
 @container csdesk (max-width: 780px) {
 	.cs-statement-table, .cs-balance-table { display: block; }
+	.cs-list-results > .cs-card-sort { display: flex; }
 	.cs-statement-table thead, .cs-balance-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-	.cs-statement-table tbody, .cs-balance-table tbody { display: grid; gap: 8px; }
-	.cs-statement-table tbody tr, .cs-balance-table tbody tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px 12px;
+	:is(.cs-statement-table,.cs-balance-table) .cs-sort-heading { display: none; }
+	:is(.cs-statement-table,.cs-balance-table) :is(tbody,tfoot) { display: grid; gap: 8px; }
+	:is(.cs-statement-table,.cs-balance-table) tfoot { margin-top: 8px; background: transparent; }
+	:is(.cs-statement-table,.cs-balance-table) tfoot tr { background: var(--cs-soft); }
+	:is(.cs-statement-table,.cs-balance-table) tfoot th[scope=row] { width: auto; border: 0; padding: 3px 0; grid-column: 1; }
+	:is(.cs-statement-table,.cs-balance-table) tfoot td.cs-currency { justify-self: end; }
+	:is(.cs-statement-table,.cs-balance-table) tfoot td.cs-currency::before { display: none; }
+	:is(.cs-statement-table,.cs-balance-table) tfoot td:has(.cs-value:empty) { display: none; }
+	:is(.cs-statement-table,.cs-balance-table) :is(tbody,tfoot) tr { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px 12px;
 		padding: 10px; border: 1px solid var(--cs-line); border-radius: 6px; }
 	.cs-statement-table td, .cs-balance-table td { display: grid; grid-template-columns: minmax(0,1fr); align-content: end; width: auto !important; gap: 2px; padding: 3px 0; border: 0; }
 	.cs-statement-table .cs-money .cs-value, .cs-balance-table .cs-money .cs-value { justify-self: end; }
@@ -144,13 +162,16 @@ body:has(.cs-drawer.show):not(:has(.modal.show:not(.cs-drawer))) .modal-backdrop
 	.cs-metrics > div:nth-child(odd) { padding-inline-start: 0; border: none; }
 	.cs-drawer .modal-dialog { width: 100%; }
 	.cs-workbench .cs-ledger-table { display: block; }
+	.cs-workbench .cs-card-sort:has(+ .cs-ledger-table) { display: flex; }
 	.cs-ledger-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+	.cs-ledger-table .cs-sort-heading { display: none; }
 	.cs-ledger-table tbody, .cs-ledger-table tfoot { display: grid; }
 	.cs-ledger-table tr { border-bottom: 1px solid var(--cs-line); padding: 7px 3px; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 4px 10px; }
 	.cs-ledger-table td { padding: 0; border: 0; }
 	.cs-ledger-table td.cs-applications { grid-column: 1 / -1; }
 	.cs-ledger-table td::before { content: attr(data-label); color: var(--cs-muted); display: block; font-size: 11px; }
 	.cs-ledger-table tfoot td:has(.cs-value:empty) { display: none; }
+	.cs-ledger-table tfoot th { grid-column: 1 / -1; border: 0; padding: 0; }
 }
 .cs-drawer textarea[data-fieldname="notes"] { min-height: 38px; height: 48px; resize: vertical; }
 @container csdesk (max-width: 780px) {

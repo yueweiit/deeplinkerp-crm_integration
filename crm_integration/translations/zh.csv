@@ -490,3 +490,12 @@ Request ID,请求编号
 请保存本次发货草稿后选择需核款的出库单。,请保存本次发货草稿后选择需核款的出库单。
 销售出库草稿待本批财务放行。财务确认后请重新预览并重试本事件。,销售出库草稿待本批财务放行。财务确认后请重新预览并重试本事件。
 销售订单当前流程尚未允许发货。,销售订单当前流程尚未允许发货。
+Only show customers with activity,只显示有往来客户
+Balance total (all results),余额合计（全部筛选结果）
+Statement amount total,对账单金额合计
+Order amount total,订单金额合计
+Sort by,排序字段,Customer Account Statement
+Ascending,升序
+Descending,降序
+Last Modified,最后修改时间
+Reverse sort order ({0}),切换排序方向（当前为{0}）

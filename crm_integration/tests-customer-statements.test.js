@@ -5,6 +5,7 @@ const test = require("node:test");
 const vm = require("node:vm");
 
 const dir = path.join(__dirname, "crm_integration/page/customer_statements");
+
 const read = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
 const clone = (object) => JSON.parse(JSON.stringify(object));
 const escape = (s) =>
@@ -496,7 +497,14 @@ function listDesk(ui) {
 		tab: "balances",
 		filters: { company: "MX" },
 		previousStarts: [],
-		root: { querySelector: (selector) => (elements[selector] ||= { innerHTML: "" }) },
+		root: {
+			querySelector: (selector) =>
+				(elements[selector] ||= {
+					innerHTML: "",
+					setAttribute() {},
+					removeAttribute() {},
+				}),
+		},
 		loadList() {
 			this.loaded = this.start;
 		},
@@ -558,8 +566,9 @@ test("live balances show the verified amount still due first and keep currencies
 	];
 	desk.renderRows({ rows, has_more: false });
 	const list = results();
-	const headers = [...list.matchAll(/<th [^>]*scope="col">([^<]+)<\/th>/g)].map(
-		(match) => match[1]
+	const headers = [...list.matchAll(/<th [^>]*scope="col"[^>]*>([\s\S]*?)<\/th>/g)].map(
+		(match) =>
+			match[1].replace(/<span aria-hidden="true">.*?<\/span>/g, "").replace(/<[^>]+>/g, "")
 	);
 	assert.deepEqual(headers.slice(0, 4), [
 		"Customer",
@@ -736,6 +745,50 @@ test("company discovery only redirects on a successful unrestricted zero count f
 	assert.deepEqual(routes, []);
 });
 
+test("landing reuses only balances fetched for the current sort and activity filter", async () => {
+	const { ui, context } = fixture();
+	const { desk, results } = listDesk(ui);
+	delete desk.loadList;
+	Object.assign(desk, {
+		tab: "statements",
+		listSequence: 0,
+		listStatus() {},
+		listSorts: { balances: { sort_by: "outstanding", sort_order: "asc" } },
+	});
+	desk.filters.only_with_activity = 1;
+	context.frappe.route_flags = {};
+	const balanceArgs = [];
+	context.frappe.call = async ({ method, args }) => {
+		if (method.endsWith("list_statements"))
+			return { message: { items: [], total: 0, permissions: { read: true } } };
+		balanceArgs.push(clone(args));
+		return {
+			message: {
+				rows: [{ customer: "C-" + balanceArgs.length, currency: "MXN" }],
+				totals: [{ currency: "MXN", actual_due: balanceArgs.length * 200 }],
+			},
+		};
+	};
+	await desk.loadList(true);
+	assert.equal(balanceArgs[0].only_with_activity, 1);
+	assert.equal(balanceArgs[0].sort_by, "outstanding");
+	assert.equal(balanceArgs[0].sort_order, "asc");
+	desk.tab = "balances";
+	desk.listSorts.balances.sort_order = "desc";
+	await desk.loadList();
+	assert.equal(balanceArgs.length, 2);
+	assert.equal(balanceArgs[1].sort_order, "desc");
+	assert.match(results().split("<tfoot>")[1], /400\.00/);
+	desk.tab = "statements";
+	await desk.loadList(true);
+	desk.tab = "balances";
+	desk.filters.only_with_activity = 0;
+	await desk.loadList();
+	assert.equal(balanceArgs.length, 4);
+	assert.equal(balanceArgs[3].only_with_activity, 0);
+	assert.match(results().split("<tfoot>")[1], /800\.00/);
+});
+
 test("advance details identify every applied shipment and preserve old customer previews", () => {
 	const { ui } = fixture();
 	const data = {
@@ -900,4 +953,231 @@ test("the shipment review displays independently verified receivables, overdue b
 	panel.review.customer_balances = undefined;
 	panel.render();
 	assert.match(panel.root.innerHTML, /25\.00 MXN/);
+});
+
+test("filtered totals use the server's complete per-currency figures on both list pages", () => {
+	const { ui } = fixture();
+	const { desk, results } = listDesk(ui);
+	const customer = {
+		customer: "QA",
+		currency: "MXN",
+		actual_due: 1,
+		outstanding: 1,
+		unbilled: null,
+	};
+	const totals = [
+		{
+			currency: "MXN",
+			precision: 3,
+			actual_due: 123.456,
+			outstanding: 38,
+			overdue: 0,
+			unbilled: null,
+			advance: 16,
+		},
+		{
+			currency: "USD",
+			precision: 2,
+			actual_due: null,
+			outstanding: null,
+			overdue: 0,
+			unbilled: 48,
+			advance: 0,
+		},
+	];
+	const footer = () => {
+		const html = results().match(/<tfoot>([\s\S]*?)<\/tfoot>/)?.[1] || "";
+		return [...html.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/g)].map((match) => match[1]);
+	};
+	const unverifiedRow = () => {
+		const body = results().match(/<tbody>([\s\S]*?)<\/tbody>/)[1];
+		assert.match(
+			body,
+			/data-label="Delivered, Unbilled">[^<]*<span[^>]*><span[^>]*>Not verified/
+		);
+	};
+	for (const start of [0, 25]) {
+		desk.start = start;
+		desk.renderRows({ rows: [customer], totals, has_more: true, next_start: start + 25 });
+		unverifiedRow();
+		assert.equal(footer().length, 2);
+		assert.match(footer()[0], /<th [^>]*scope="row"[^>]*>[\s\S]*?Balance total[\s\S]*?MXN/);
+		assert.match(footer()[0], /123\.456/);
+		assert.match(footer()[0], /38\.000/);
+		assert.match(footer()[0], /0\.000/);
+		assert.match(footer()[0], /Not verified/);
+		assert.match(footer()[1], /USD/);
+		assert.match(footer()[1], /Not verified/);
+		assert.match(footer()[1], /48\.00/);
+	}
+	desk.tab = "statements";
+	desk.renderRows({
+		items: [{ ...customer, name: "ST-1", status: "Issued" }],
+		total: 42,
+		totals,
+	});
+	assert.match(footer()[0], /Statement amount total/);
+	unverifiedRow();
+	assert.doesNotMatch(footer()[0], /123\.456|Amount Still Due/);
+	assert.match(footer()[0], /38\.000/);
+	assert.match(footer()[1], /USD/);
+	desk.renderRows({ items: [customer], total: 1 });
+	assert.equal(footer().length, 0);
+});
+
+test("sorting uses the server for the entire filtered list, resets the cursor and keeps each tab's sort", async () => {
+	const { ui, context } = fixture();
+	const { desk, results } = listDesk(ui);
+	delete desk.loadList;
+	Object.assign(desk, {
+		listSequence: 0,
+		listStatus() {},
+		filters: {
+			company: "MX",
+			customer: "QA",
+			only_with_activity: 1,
+			status: "Issued",
+			query: "ST",
+			period: "all",
+		},
+	});
+	const requests = [];
+	context.frappe.call = (req) => new Promise((resolve) => requests.push({ ...req, resolve }));
+	const reply = (i, marker) =>
+		requests[i].resolve({
+			message:
+				desk.tab === "balances"
+					? {
+							rows: [{ customer: marker, currency: "MXN" }],
+							has_more: true,
+							next_start: 26,
+					  }
+					: {
+							items: [
+								{
+									name: marker,
+									customer: "QA",
+									currency: "MXN",
+									status: "Issued",
+								},
+							],
+							total: 100,
+					  },
+		});
+	const click = (action, key) =>
+		desk.dispatch({ target: { closest: () => ({ dataset: { action, key } }) } });
+	const scope = (i) => [
+		requests[i].args.sort_by,
+		requests[i].args.sort_order,
+		requests[i].args.start,
+	];
+	const initial = desk.loadList();
+	assert.deepEqual(scope(0), ["actual_due", "desc", 0]);
+	reply(0, "Initial");
+	await initial;
+	assert.match(results(), /aria-sort="descending"[^>]*>[\s\S]*?data-key="actual_due"/);
+	desk.start = 26;
+	desk.previousStarts = [0];
+	const first = click("sort-list", "customer_name");
+	const second = click("sort-list", "customer_name");
+	assert.deepEqual(scope(1), ["customer_name", "asc", 0]);
+	assert.deepEqual(scope(2), ["customer_name", "desc", 0]);
+	assert.equal(requests[2].args.only_with_activity, 1);
+	assert.equal(requests[2].args.customer, "QA");
+	assert.deepEqual(Array.from(desk.previousStarts), []);
+	reply(2, "Newest");
+	await second;
+	reply(1, "Late");
+	await first;
+	assert.match(results(), /Newest/);
+	assert.doesNotMatch(results(), /Late/);
+	const next = click("next");
+	assert.deepEqual(scope(3), ["customer_name", "desc", 26]);
+	reply(3, "Next");
+	await next;
+	const amount = click("sort-list", "outstanding");
+	assert.deepEqual(scope(4), ["outstanding", "desc", 0]);
+	reply(4, "Amount");
+	await amount;
+	desk.tab = "statements";
+	const archive = desk.loadList();
+	assert.deepEqual(scope(5), ["modified", "desc", 0]);
+	reply(5, "Archive");
+	await archive;
+	const date = click("sort-list", "to_date");
+	assert.deepEqual(scope(6), ["to_date", "desc", 0]);
+	assert.equal(requests[6].args.status, "Issued");
+	assert.equal(requests[6].args.query, "ST");
+	reply(6, "Date");
+	await date;
+	const name = click("sort-list", "customer");
+	assert.deepEqual(scope(7), ["customer", "asc", 0]);
+	reply(7, "Name");
+	await name;
+	desk.tab = "balances";
+	const again = desk.loadList();
+	assert.deepEqual(scope(8), ["outstanding", "desc", 0]);
+	reply(8, "Back");
+	await again;
+});
+
+test("ledger sorts for dates and numerical amounts preserve original rows, document links and sensible totals", () => {
+	const { ui } = fixture();
+	const orders = [
+		{ name: "SO-M", date: "2025-12-01", amount: "110.5" },
+		{ name: "SO-N", date: null, amount: null },
+		{ name: "SO-A", date: "2026-02-02", amount: "8.25" },
+	];
+	const data = { orders };
+	const names = (html) =>
+		[...html.matchAll(/href="\/desk\/sales-order\/([^"]+)"/g)].map((m) => m[1]);
+	const render = (by, order) =>
+		ui.ledgerTable("orders", data, "MXN", true, { sort_by: by, sort_order: order });
+	assert.deepEqual(names(render("amount", "asc")), ["SO-A", "SO-M", "SO-N"]);
+	assert.deepEqual(names(render("amount", "desc")), ["SO-M", "SO-A", "SO-N"]);
+	assert.deepEqual(names(render("date", "desc")), ["SO-A", "SO-M", "SO-N"]);
+	assert.deepEqual(
+		data.orders.map((x) => x.name),
+		["SO-M", "SO-N", "SO-A"]
+	);
+	assert.match(
+		render("amount", "asc").split("<tfoot>")[1],
+		/Order amount total[\s\S]*?Not verified/
+	);
+	const known = ui.ledgerTable("orders", { orders: [orders[0], orders[2]] }, "MXN");
+	assert.match(known.split("<tfoot>")[1], /118\.75/);
+	assert.doesNotMatch(
+		ui.ledgerTable(
+			"transactions",
+			{ transactions: [{ name: "MOV", date: "2024-01-01", amount: 100 }] },
+			"MXN"
+		),
+		/<tfoot>/
+	);
+	assert.doesNotMatch(
+		ui.ledgerTable("orders", data, "MXN", false),
+		/data-action="sort-|data-sort-select|href=/
+	);
+	for (const [tab, fields] of Object.entries({
+		receivables: ["due_date", "outstanding"],
+		deliveries: ["date", "amount"],
+		advances: ["date", "available"],
+		transactions: ["date", "amount"],
+	})) {
+		const html = ui.ledgerTable(tab, { [tab]: [{}] }, "MXN");
+		for (const key of fields)
+			assert.match(html, new RegExp('data-action="sort-ledger" data-key="' + key + '"'));
+	}
+});
+
+test("reversing the mobile sort before the requested column arrives uses the selected column", () => {
+	const { ui } = fixture();
+	const { desk } = listDesk(ui);
+	const button = {
+		dataset: { action: "sort-list", key: "actual_due" },
+		classList: { contains: (name) => name === "cs-sort-direction" },
+	};
+	desk.sortTable("sort-list", { dataset: {}, value: "customer_name" });
+	desk.sortTable("sort-list", button);
+	assert.deepEqual(clone(desk.listSort()), { sort_by: "customer_name", sort_order: "desc" });
 });

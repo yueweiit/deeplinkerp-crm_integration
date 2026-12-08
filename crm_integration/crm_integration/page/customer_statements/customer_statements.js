@@ -32,6 +32,7 @@
 				period: "all",
 				query: "",
 				customer: "",
+				only_with_activity: 0,
 				status: "",
 				from_date: "",
 				to_date: "",
@@ -43,6 +44,10 @@
 			this.pending = new Set();
 			this.tab = "statements";
 			this.root.addEventListener("click", (event) => this.dispatch(event));
+			this.root.addEventListener("change", (event) => {
+				const select = event.target.closest("[data-sort-select]");
+				if (select) this.sortTable(select.dataset.sortSelect, select);
+			});
 			$(wrapper).on("hide", () => {
 				this.detailSequence++;
 				this.docSequence++;
@@ -174,6 +179,21 @@
 			this.control(host, "Link", "company", __("Company"), "Company");
 			if (this.tab === "balances") {
 				this.control(host, "Link", "customer", __("Customer"), "Customer");
+				const label = document.createElement("label");
+				label.className = "cs-activity-filter";
+				const check = document.createElement("input");
+				check.type = "checkbox";
+				check.checked = Boolean(this.filters.only_with_activity);
+				check.onchange = () => {
+					this.filters.only_with_activity = Number(check.checked);
+					this.resetPagination();
+					this.loadList();
+				};
+				label.append(
+					check,
+					document.createTextNode(__("Only show customers with activity"))
+				);
+				host.append(label);
 				return;
 			}
 			const search = document.createElement("label");
@@ -215,6 +235,35 @@
 			this.start = 0;
 			this.previousStarts = [];
 		}
+		listSort(tab = this.tab) {
+			return (
+				this.listSorts?.[tab] || {
+					sort_by: tab === "balances" ? "actual_due" : "modified",
+					sort_order: "desc",
+				}
+			);
+		}
+		sortTable(action, target) {
+			if (action === "sort-ledger") {
+				return sortLedger(
+					this.ledgerSorts,
+					this.ledgerTab,
+					target,
+					this.root.querySelector(".cs-ledger"),
+					() => this.renderLedger()
+				);
+			}
+			const current = this.listSort();
+			const key = target.classList?.contains("cs-sort-direction")
+				? current.sort_by
+				: target.dataset.key || target.value;
+			clearTimeout(this.searchTimer);
+			this.listSorts ||= {};
+			this.listSorts[this.tab] = nextTableSort(current, key);
+			showPendingCardSort(target, this.listSorts[this.tab]);
+			this.resetPagination();
+			return this.loadList(false, target);
+		}
 		previousPage() {
 			this.start = this.previousStarts.pop() ?? 0;
 			return this.loadList();
@@ -222,7 +271,11 @@
 		filterValues() {
 			const f = this.filters;
 			if (this.tab === "balances")
-				return { company: f.company, customer: f.customer || undefined };
+				return {
+					company: f.company,
+					customer: f.customer || undefined,
+					only_with_activity: f.only_with_activity,
+				};
 			const values = {
 				company: f.company,
 				query: f.query || undefined,
@@ -243,15 +296,15 @@
 		}
 		listStatus(text, retry = false) {
 			this.rows = [];
-			this.root.querySelector(".cs-list-results").innerHTML = `<div class="cs-empty">${esc(
-				text
-			)}
+			const host = this.root.querySelector(".cs-list-results");
+			host.removeAttribute("aria-busy");
+			host.innerHTML = `<div class="cs-empty">${esc(text)}
 				${retry ? btn("refresh-list", __("Retry")) : ""}</div>`;
 			this.root.querySelector(".cs-pagination").replaceChildren();
 		}
-		async loadList(chooseDefault = false) {
+		async loadList(chooseDefault = false, sortControl = null) {
 			const seq = ++this.listSequence;
-			const args = this.filterValues();
+			const args = { ...this.filterValues(), ...this.listSort() };
 			const landing = this.landingBalances;
 			this.landingBalances = null;
 			if (
@@ -259,13 +312,21 @@
 				this.tab === "balances" &&
 				!this.start &&
 				!args.customer &&
-				landing.company === args.company
+				landing.company === args.company &&
+				landing.only_with_activity === args.only_with_activity &&
+				landing.sort_by === args.sort_by &&
+				landing.sort_order === args.sort_order
 			)
 				return this.renderRows(landing.result);
 			if (!args.company) return this.listStatus(__("Select a company to view its records."));
 			if (args.from_date && args.to_date && args.to_date < args.from_date)
 				return this.listStatus(__("End date must be on or after start date."));
-			this.listStatus(__("Loading…"));
+			if (sortControl) {
+				this.root.querySelector(".cs-pagination").innerHTML = "";
+				this.root.querySelector(".cs-list-results").setAttribute("aria-busy", "true");
+			} else {
+				this.listStatus(__("Loading…"));
+			}
 			try {
 				const result = await call(
 					this.tab === "statements" ? statementModule : ledgerModule,
@@ -279,14 +340,19 @@
 					frappe.model.can_read(api.doctype) &&
 					right(result, "read")
 				) {
-					const balances = await call(ledgerModule, "get_customer_balances", {
+					const balanceArgs = {
 						company: args.company,
+						only_with_activity: this.filters.only_with_activity,
+						...this.listSort("balances"),
+					};
+					const balances = await call(ledgerModule, "get_customer_balances", {
+						...balanceArgs,
 						start: 0,
 						page_length: pageLength,
 					}).catch(() => null);
 					if (seq !== this.listSequence) return;
 					if (Array.isArray(balances?.rows)) {
-						this.landingBalances = { company: args.company, result: balances };
+						this.landingBalances = { ...balanceArgs, result: balances };
 						// Frappe updates browser history synchronously and settles its route promise later.
 						frappe.route_flags.replace_route = true;
 						try {
@@ -296,10 +362,15 @@
 						}
 					}
 				}
+				const restore = sortFocus(this.root, sortControl);
 				this.renderRows(result || {});
+				restore();
 			} catch {
-				if (seq === this.listSequence)
+				if (seq === this.listSequence) {
+					const focused = sortControl && sortControl === document.activeElement;
 					this.listStatus(__("Could not load records."), true);
+					if (focused) this.root.querySelector('[data-action="refresh-list"]')?.focus();
+				}
 			}
 		}
 		hasStatementFilters() {
@@ -346,10 +417,11 @@
 				return;
 			}
 			const host = this.root.querySelector(".cs-list-results");
+			host.removeAttribute("aria-busy");
 			host.innerHTML = rows.length
 				? statements
-					? statementTable(rows)
-					: balanceTable(rows, this.filters.company)
+					? statementTable(rows, result.totals, this.listSort())
+					: balanceTable(rows, this.filters.company, result.totals, this.listSort())
 				: this.emptyList(result);
 			this.nextStart = statements ? this.start + pageLength : Number(result.next_start);
 			const hasNext = statements
@@ -524,6 +596,7 @@
 			this.tab = "balance";
 			this.scope = scope;
 			this.ledgerTab = "receivables";
+			this.ledgerSorts = {};
 			this.setHeading(__("Customer Balance"));
 			this.root.innerHTML = `<div class="cs-detail-heading"><div>${btn(
 				"back",
@@ -639,7 +712,13 @@
 				__("Account Details")
 			)}">${ledgerTabs()
 				.map(([key, title]) => tabButton(key, title, this.ledgerTab === key, "ledger-tab"))
-				.join("")}</nav>${ledgerTable(this.ledgerTab, this.data, this.scope.currency)}`;
+				.join("")}</nav>${ledgerTable(
+				this.ledgerTab,
+				this.data,
+				this.scope.currency,
+				true,
+				this.ledgerSorts[this.ledgerTab]
+			)}`;
 			this.root.querySelector(".cs-ledger").innerHTML = html;
 		}
 		dispatch(event) {
@@ -651,6 +730,9 @@
 				return this.rowAction(action, this.rows[Number(row)]);
 			}
 			switch (action) {
+				case "sort-list":
+				case "sort-ledger":
+					return this.sortTable(action, target);
 				case "view-balances":
 					return api.openBalances(this.filters.company);
 				case "list-tab":

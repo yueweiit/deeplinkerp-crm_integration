@@ -255,6 +255,10 @@ class TestActualDue(TestCase):
 		other = frappe.get_doc(
 			dict(doctype="Customer", customer_name="_Test Other Due Customer", customer_type="Individual")
 		).insert()
+		allowed_customer = self.customer
+		self.customer = other.name
+		self.ship(self.draft(self.order_for_test(), 2))
+		self.customer = allowed_customer
 		frappe.get_doc(
 			dict(
 				doctype="User Permission",
@@ -271,6 +275,9 @@ class TestActualDue(TestCase):
 					frappe.local.lang = language
 					self.assertFalse(frappe.has_permission("Payment Entry", "read"))
 					self.assertEqual(self.due(), 7000)
+					allowed = statement_ledger.get_customer_balances(self.company, sort_by="actual_due")
+					self.assertEqual((allowed["count"], allowed["totals"][0]["actual_due"]), (1, 7000))
+					self.assertEqual([r["customer"] for r in allowed["rows"]], [self.customer])
 					with self.assertRaises(frappe.PermissionError):
 						customer_statement.preview_statement(
 							self.company, other.name, "INR", self.today, self.today
@@ -331,6 +338,23 @@ class TestActualDue(TestCase):
 		self.assertEqual(
 			{r["currency"]: (r["actual_due"], r["precision"]) for r in rows},
 			{"INR": (7000, 3), "USD": (143.625, 3)},
+		)
+		pages = [
+			statement_ledger.get_customer_balances(
+				self.company,
+				self.customer,
+				start=start,
+				page_length=1,
+				sort_by="actual_due",
+				sort_order="asc",
+			)
+			for start in (0, 1)
+		]
+		self.assertEqual([p["rows"][0]["currency"] for p in pages], ["USD", "INR"])
+		self.assertEqual(pages[0]["totals"], pages[1]["totals"])
+		self.assertEqual(
+			[(r["currency"], r["actual_due"], r["precision"]) for r in pages[0]["totals"]],
+			[("INR", 7000, 3), ("USD", 143.625, 3)],
 		)
 		report = customer_statement.preview_statement(
 			self.company, self.customer, "USD", self.today, self.today

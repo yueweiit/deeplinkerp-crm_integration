@@ -11,6 +11,7 @@ class StatementDrawer {
 		this.data = data;
 		this.dataScope = data ? doc : null;
 		this.tab = "receivables";
+		this.ledgerSorts = {};
 		this.sequence = 0;
 		this.editable =
 			doc.status === "Draft" &&
@@ -65,6 +66,10 @@ class StatementDrawer {
 		this.identity.innerHTML = this.identityHtml();
 		this.identity.addEventListener("click", (e) => this.dispatch(e));
 		this.ledger.addEventListener("click", (e) => this.dispatch(e));
+		this.ledger.addEventListener("change", (event) => {
+			const select = event.target.closest("[data-sort-select]");
+			if (select && !this.busy) this.sortDetail(select);
+		});
 		this.dialog.$wrapper.on("input.cs_statement", "input,textarea", () => this.changed());
 		this.dialog.onhide = () => {
 			this.sequence++;
@@ -150,7 +155,13 @@ class StatementDrawer {
 				`<nav class="cs-tabs" aria-label="${esc(__("Account Details"))}">${ledgerTabs()
 					.map(([key, title]) => tabButton(key, title, this.tab === key, "ledger-tab"))
 					.join("")}</nav>` +
-				ledgerTable(this.tab, this.data, values.currency);
+				ledgerTable(
+					this.tab,
+					this.data,
+					values.currency,
+					true,
+					this.ledgerSorts[this.tab]
+				);
 		} else {
 			content += `<p class="cs-empty">${esc(
 				__("Select the customer, currency and period, then refresh the details.")
@@ -192,10 +203,15 @@ class StatementDrawer {
 			return this.notice(__("End date must be on or after start date."));
 		return this.desk.documentMutation("save_draft", this.doc, v, this);
 	}
+	sortDetail(target) {
+		sortLedger(this.ledgerSorts, this.tab, target, this.ledger, () => this.render());
+	}
 	dispatch(event) {
 		const target = event.target.closest("[data-action]");
 		if (!target || target.disabled || this.busy) return;
 		switch (target.dataset.action) {
+			case "sort-ledger":
+				return this.sortDetail(target);
 			case "refresh":
 				return this.refresh();
 			case "ledger-tab":

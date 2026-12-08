@@ -1,6 +1,7 @@
 // Table cells keep native document links, currency precision and field labels on small screens.
 /* exported esc, dateText, money, right, link, deskLink, btn, tabButton, statusBadge,
-   statementTable, balanceTable, ledgerTabs, ledgerTable, metricStrip, clientPreview */
+   statementTable, balanceTable, ledgerTabs, ledgerTable, metricStrip, clientPreview,
+   nextTableSort, sortFocus, sortLedger, showPendingCardSort */
 const esc = (value) => frappe.utils.escape_html(String(value ?? ""));
 const dash = "—";
 const dateText = (value) => (value ? esc(frappe.datetime.str_to_user?.(value) || value) : dash);
@@ -72,22 +73,110 @@ function tabButton(key, title, active, action) {
 		aria-pressed="${active}">${esc(title)}</button>`;
 }
 
-function markupTable(columns, rows, css, footer) {
-	const th = columns
-		.map(({ title, cls = "" }) => `<th class="${cls}" scope="col">${esc(title)}</th>`)
-		.join("");
-	const td = (values, tag = "td") =>
-		values
+function nextTableSort(current, key) {
+	const ascending = ["name", "customer", "customer_name", "currency", "status"].includes(key);
+	const desc = current?.sort_by === key ? current.sort_order === "asc" : !ascending;
+	return { sort_by: key, sort_order: desc ? "desc" : "asc" };
+}
+
+function sortFocus(root, target) {
+	if (!target || document.activeElement !== target) return () => {};
+	const selector = target.matches("select")
+		? "select[data-sort-select]"
+		: target.matches(".cs-sort-direction")
+		? ".cs-sort-direction"
+		: `.cs-sort-heading[data-key="${target.dataset.key}"]`;
+	return () => root.querySelector(selector)?.focus({ preventScroll: true });
+}
+
+function sortLedger(sorts, tab, target, host, render) {
+	const key = target.dataset.key || target.value;
+	sorts[tab] = nextTableSort(sorts[tab], key);
+	const restore = sortFocus(host, target);
+	render();
+	restore();
+}
+
+function tableHeading(col, sorting) {
+	let label = esc(col.title);
+	let aria = "";
+	if (sorting && col.key) {
+		const active = sorting.sort?.sort_by === col.key;
+		const desc = sorting.sort?.sort_order === "desc";
+		if (active) aria = ` aria-sort="${desc ? "descending" : "ascending"}"`;
+		label = `<button type="button" class="cs-sort-heading" data-action="${
+			sorting.action
+		}" data-key="${col.key}">${label}<span aria-hidden="true">${
+			active ? (desc ? "↓" : "↑") : "↕"
+		}</span></button>`;
+	}
+	return `<th class="${col.cls || ""}" scope="col" aria-label="${esc(
+		col.title
+	)}"${aria}>${label}</th>`;
+}
+
+function cardDirection(order) {
+	const desc = order === "desc";
+	const text = desc ? __("Descending") : __("Ascending");
+	return { text: (desc ? "↓ " : "↑ ") + text, label: __("Reverse sort order ({0})", [text]) };
+}
+
+function showPendingCardSort(target, sort) {
+	const card = target.closest?.(".cs-card-sort");
+	if (!card) return;
+	const direction = cardDirection(sort.sort_order);
+	const button = card.querySelector(".cs-sort-direction");
+	button.textContent = direction.text;
+	button.setAttribute("aria-label", direction.label);
+}
+
+function cardSort(columns, { sort, action, extra }) {
+	const choices = [...(extra || []), ...columns.filter((col) => col.key)];
+	const { sort_by, sort_order } = sort || {};
+	const label = __("Sort by", null, "Customer Account Statement");
+	const direction = cardDirection(sort_order);
+	const options = choices.map(
+		(col) =>
+			`<option value="${col.key}"${col.key === sort_by ? " selected" : ""}>${esc(
+				col.title
+			)}</option>`
+	);
+	return `<div class="cs-card-sort"><label><span>${esc(
+		label
+	)}</span><select class="form-control input-xs" data-sort-select="${action}">${
+		sort_by ? "" : '<option value="" disabled selected>—</option>'
+	}${options.join("")}</select></label>
+		<button type="button" class="btn btn-default btn-xs cs-sort-direction" data-action="${action}" data-key="${
+		sort_by || ""
+	}" aria-label="${esc(direction.label)}"${sort_by ? "" : " hidden disabled"}>
+			${esc(direction.text)}</button></div>`;
+}
+
+function markupTable(columns, rows, css, footers = [], sorting = null) {
+	const th = columns.map((col) => tableHeading(col, sorting)).join("");
+	const td = (values, footer = false) => {
+		const span = footer ? values.findIndex((value, i) => i > 0 && value !== "") : 1;
+		return values
 			.map((value, i) => {
+				if (i > 0 && i < span) return "";
 				const col = columns[i];
-				return `<${tag} class="${col.cls || ""}" data-label="${esc(
+				const tag = footer && i === 0 ? "th" : "td";
+				const scope = tag === "th" ? ' scope="row"' : "";
+				const colspan = tag === "th" && span > 1 ? ` colspan="${span}"` : "";
+				return `<${tag} class="${col.cls || ""}"${scope}${colspan} data-label="${esc(
 					col.title
 				)}"><span class="cs-value">${value}</span></${tag}>`;
 			})
 			.join("");
+	};
 	const body = rows.map((row, i) => `<tr data-index="${i}">${td(row)}</tr>`).join("");
-	const total = footer ? `<tfoot><tr>${td(footer)}</tr></tfoot>` : "";
-	return `<table class="cs-table ${css}"><thead><tr>${th}</tr></thead><tbody>${body}</tbody>${total}</table>`;
+	const total = footers.length
+		? `<tfoot>${footers.map((row) => `<tr>${td(row, true)}</tr>`).join("")}</tfoot>`
+		: "";
+	return (
+		(sorting ? cardSort(columns, sorting) : "") +
+		`<table class="cs-table ${css}"><thead><tr>${th}</tr></thead><tbody>${body}</tbody>${total}</table>`
+	);
 }
 
 const totalsColumns = () => [
@@ -104,14 +193,27 @@ function statusBadge(status) {
 	)}</span>`;
 }
 
-function statementTable(items) {
+function currencyFooters(columns, totals, title) {
+	return (totals || []).map((total) =>
+		columns.map((col, index) => {
+			if (index === 0)
+				return `${esc(title)}<span class="sr-only"> · ${esc(total.currency)}</span>`;
+			if (col.key === "currency") return esc(total.currency);
+			if (col.cls?.includes("cs-money"))
+				return verifiedMoney(total[col.key], total.currency, total.precision);
+			return "";
+		})
+	);
+}
+
+function statementTable(items, totals, sort) {
 	const columns = [
-		{ title: __("Statement No."), cls: "cs-number" },
-		{ title: __("Customer"), cls: "cs-customer" },
-		{ title: __("Statement Period"), cls: "cs-period" },
-		{ title: __("Currency"), cls: "cs-currency" },
+		{ key: "name", title: __("Statement No."), cls: "cs-number" },
+		{ key: "customer", title: __("Customer"), cls: "cs-customer" },
+		{ key: "to_date", title: __("Statement Period"), cls: "cs-period" },
+		{ key: "currency", title: __("Currency"), cls: "cs-currency" },
 		...totalsColumns(),
-		{ title: __("Status"), cls: "cs-status" },
+		{ key: "status", title: __("Status"), cls: "cs-status" },
 		{ title: __("Actions"), cls: "cs-actions" },
 	];
 	const rows = items.map((doc, i) => {
@@ -154,19 +256,31 @@ function statementTable(items) {
 				doc.to_date
 			)}</span>`,
 			esc(doc.currency),
-			...totalsColumns().map((col) => money(doc[col.key], doc.currency)),
+			...totalsColumns().map((col) =>
+				verifiedMoney(doc[col.key], doc.currency, doc.precision)
+			),
 			statusBadge(doc.status),
 			primary + secondary,
 		];
 	});
-	return markupTable(columns, rows, "cs-statement-table");
+	return markupTable(
+		columns,
+		rows,
+		"cs-statement-table",
+		currencyFooters(columns, totals, __("Statement amount total")),
+		{
+			action: "sort-list",
+			sort,
+			extra: [{ key: "modified", title: __("Last Modified") }],
+		}
+	);
 }
 
-function balanceTable(items, company) {
+function balanceTable(items, company, totals, sort) {
 	const columns = [
-		{ title: __("Customer") },
-		{ title: __("Currency"), cls: "cs-currency" },
-		{ title: __("Amount Still Due"), cls: "cs-money cs-actual-due" },
+		{ key: "customer_name", title: __("Customer") },
+		{ key: "currency", title: __("Currency"), cls: "cs-currency" },
+		{ key: "actual_due", title: __("Amount Still Due"), cls: "cs-money cs-actual-due" },
 		...totalsColumns(),
 	];
 	const rows = items.map((row) => {
@@ -181,11 +295,17 @@ function balanceTable(items, company) {
 			esc(row.currency),
 			actualDueValue(row, row.currency, row.precision),
 			...totalsColumns().map((col) =>
-				row.unavailable ? dash : money(row[col.key], row.currency, row.precision)
+				row.unavailable ? dash : verifiedMoney(row[col.key], row.currency, row.precision)
 			),
 		];
 	});
-	return markupTable(columns, rows, "cs-balance-table");
+	return markupTable(
+		columns,
+		rows,
+		"cs-balance-table",
+		currencyFooters(columns, totals, __("Balance total (all results)")),
+		{ action: "sort-list", sort }
+	);
 }
 
 function ledgerTabs() {
@@ -198,11 +318,30 @@ function ledgerTabs() {
 	];
 }
 
-function ledgerTable(key, data, currency, withLinks = true) {
+function sortedLedgerRows(rows, columns, sort) {
+	const col = columns.find((column) => column.key && column.key === sort?.sort_by);
+	if (!col) return rows;
+	const value = (row) => {
+		const raw = row[col.key];
+		if (!col.field) return raw || null;
+		return numericAmount(raw);
+	};
+	return [...rows].sort((a, b) => {
+		const left = value(a),
+			right = value(b);
+		if (left === right) return 0;
+		if (left === null) return 1;
+		if (right === null) return -1;
+		return (left < right ? -1 : 1) * (sort.sort_order === "desc" ? -1 : 1);
+	});
+}
+
+function ledgerTable(key, data, currency, withLinks = true, sort) {
 	const docLink = (type, name) => (withLinks ? link(type, name) : esc(name || dash));
 	const text = (title, fn) => ({ title, cell: fn });
 	const amount = (title, field) => ({
 		title,
+		key: field,
 		cls: "cs-money",
 		cell: (row) => money(row[field], currency, data?.precision),
 		field,
@@ -218,7 +357,7 @@ function ledgerTable(key, data, currency, withLinks = true) {
 				.join(", ") || dash
 		);
 	});
-	const date = text(__("Date"), (row) => dateText(row.date));
+	const date = (title, key) => ({ title, key, cell: (row) => dateText(row[key]) });
 	const advanceReceipt = text(__("Payment Entry"), (row) => {
 		const name = docLink(row.doctype || "Payment Entry", row.name);
 		return row.status
@@ -284,7 +423,7 @@ function ledgerTable(key, data, currency, withLinks = true) {
 		receivables: [
 			source(__("Receivable", null, "Customer Account Statement"), "Sales Invoice"),
 			order,
-			text(__("Due Date"), (row) => dateText(row.due_date)),
+			date(__("Due Date"), "due_date"),
 			amount(__("Amount"), "amount"),
 			amount(__("Settled", null, "Customer Account Statement"), "settled"),
 			amount(__("Outstanding", null, "Customer Account Statement"), "outstanding"),
@@ -292,25 +431,25 @@ function ledgerTable(key, data, currency, withLinks = true) {
 		deliveries: [
 			source(__("Delivery Note"), "Delivery Note"),
 			order,
-			date,
+			date(__("Date"), "date"),
 			amount(__("Unbilled Amount"), "amount"),
 		],
 		advances: [
 			advanceReceipt,
-			date,
+			date(__("Date"), "date"),
 			{ ...received, cell: receivedDetails },
 			amount(__("Allocated", null, "Customer Account Statement"), "allocated"),
 			amount(__("Available", null, "Customer Account Statement"), "available"),
 		],
 		transactions: [
 			source(__("Source Document")),
-			date,
+			date(__("Date"), "date"),
 			text(__("Description"), movement),
 			amount(__("Amount"), "amount"),
 		],
 		orders: [
 			source(__("Sales Order"), "Sales Order"),
-			date,
+			date(__("Date"), "date"),
 			amount(__("Order Amount", null, "Customer Account Statement"), "amount"),
 			text(__("Status"), (row) => esc(__(row.status || dash))),
 		],
@@ -337,37 +476,42 @@ function ledgerTable(key, data, currency, withLinks = true) {
 		);
 	}
 	if (!rows.length) return `<p class="cs-empty">${esc(__("No entries for this period."))}</p>`;
-	// A turnover or order history can contain charges and credits of different types.
-	const sumFields = ["receivables", "deliveries", "advances"].includes(key);
-	const footer = sumFields
-		? columns.map((col, i) => {
-				if (!i) return `<strong>${esc(__("Total"))}</strong>`;
-				if (!col.field) return "";
-				return money(
-					rows.reduce((total, row) => total + Number(row[col.field] || 0), 0),
-					currency,
-					data?.precision
-				);
-		  })
-		: null;
+	// Transaction amounts include both cash and non-cash movements.
+	const footer =
+		key !== "transactions"
+			? columns.map((col, i) => {
+					if (!i) return esc(key === "orders" ? __("Order amount total") : __("Total"));
+					if (!col.field) return "";
+					const amounts = rows.map((row) => numericAmount(row[col.field]));
+					const sum = amounts.includes(null) ? null : amounts.reduce((a, b) => a + b, 0);
+					return verifiedMoney(sum, currency, data?.precision);
+			  })
+			: null;
 	return markupTable(
 		columns,
-		rows.map((row) => columns.map((col) => col.cell(row))),
+		sortedLedgerRows(rows, columns, sort).map((row) => columns.map((col) => col.cell(row))),
 		"cs-ledger-table",
-		footer
+		footer ? [footer] : [],
+		withLinks ? { action: "sort-ledger", sort } : null
 	);
 }
 
-function actualDueValue(balance, currency, precision) {
-	const raw = balance?.actual_due;
+function numericAmount(raw) {
 	const value = typeof raw === "string" ? raw.trim() : raw;
-	if (!balance?.unavailable && (typeof value === "number" || typeof value === "string")) {
-		const formatted = money(value, currency, precision);
-		if (formatted !== dash) return formatted;
-	}
+	if (typeof value !== "number" && typeof value !== "string") return null;
+	return value !== "" && Number.isFinite(Number(value)) ? Number(value) : null;
+}
+
+function verifiedMoney(raw, currency, precision) {
+	const value = numericAmount(raw);
+	if (value !== null) return money(value, currency, precision);
 	return `<span class="cs-unverified">${esc(
 		__("Not verified", null, "Customer Account Statement")
 	)}</span>`;
+}
+
+function actualDueValue(balance, currency, precision) {
+	return verifiedMoney(balance?.unavailable ? null : balance?.actual_due, currency, precision);
 }
 
 function metricStrip(totals, currency, precision, { liveBalance = false } = {}) {

@@ -53,6 +53,134 @@ def financial(invoices, entries, **kwargs):
 
 
 class TestStatementLedger(TestCase):
+	def test_activity_filter_pages_after_all_five_balances(self):
+		def select(doctype, **options):
+			if doctype == "Customer":
+				return [D(name=c, customer_name=c) for c in "ABCDE"]
+			if doctype == ledger.SO:
+				return [D(customer=c, currency="MXN") for c in "ABCDE"]
+			return []
+
+		def book(_company, party, _cutoff):
+			bucket = ledger._bucket()
+			if party == "B":
+				bucket["actual_due"] = None
+			if party == "D":
+				bucket["receivables"].append(dict(outstanding=-2, due_date=None, name="J"))
+			return {"MXN": bucket}, {}, {}, lambda _currency: 2
+
+		with (
+			patch.object(ledger, "require_context"),
+			patch.object(ledger, "get_user_permissions", return_value={}),
+			patch.object(frappe, "get_list", side_effect=select),
+			patch.object(frappe, "has_permission", return_value=True),
+			patch.object(ledger, "_book", side_effect=book),
+		):
+			first = ledger.get_customer_balances("MX", page_length=1, only_with_activity="1")
+			last = ledger.get_customer_balances(
+				"MX", start=first["next_start"], page_length=1, only_with_activity=1
+			)
+			all_rows = ledger.get_customer_balances("MX", only_with_activity="0")
+		self.assertEqual([r["customer"] for r in first["rows"] + last["rows"]], ["B", "D"])
+		self.assertTrue(first["has_more"])
+		self.assertFalse(last["has_more"])
+		self.assertEqual([r["customer"] for r in all_rows["rows"]], list("ABCDE"))
+
+	def test_filtered_totals_and_sorting_cover_all_visible_currencies_and_pages(self):
+		# actual_due, outstanding, overdue, unbilled, advance
+		values = {
+			("A", "MXN"): (20, 12.004, 3, 8, 0),
+			("B", "MXN"): (20, 15.004, 4, 5, 1),
+			("B", "USD"): (143.625, 101.125, 9, 42.5, 0),
+			("C", "MXN"): (None, -2, 0, None, 4),
+			("D", "USD"): (900, 900, 900, 900, 900),
+			("E", "MXN"): (0, 0, 0, 0, 0),
+		}
+		names = dict(A="Zulu", B="Alpha", C="Beta", D="Denied", E="Zero")
+
+		def select(doctype, **options):
+			if doctype == "Customer":
+				return [D(name=k, customer_name=v) for k, v in names.items()]
+			if doctype == ledger.SO:
+				return [
+					D(customer=k, currency=c) for k, c in values if options["filters"].get("currency", c) == c
+				]
+			return []
+
+		def check(_company, party=None):
+			if party == "D":
+				raise frappe.PermissionError
+
+		def book(_company, party, _cutoff):
+			self.assertNotEqual(party, "D")
+			financial, deliveries = {}, {}
+			for (customer, cur), (due, out, over, unbilled, advance) in values.items():
+				if customer != party:
+					continue
+				bucket = ledger._bucket()
+				bucket.update(actual_due=due, overdue=over, unbilled_unavailable=unbilled is None)
+				bucket["receivables"] = [dict(name="I", due_date=None, outstanding=out)]
+				bucket["advances"] = [dict(available=advance)]
+				financial[cur] = bucket
+				deliveries[cur] = [dict(amount=unbilled or 0)]
+			return financial, deliveries, {}, lambda cur: 3 if cur == "USD" else 2
+
+		with (
+			patch.object(ledger, "require_context", side_effect=check),
+			patch.object(ledger, "get_user_permissions", return_value={}),
+			patch.object(frappe, "get_list", side_effect=select),
+			patch.object(frappe, "has_permission", return_value=True),
+			patch.object(ledger, "_book", side_effect=book) as fetch,
+			patch.object(ledger, "_precision", return_value=lambda cur: 3 if cur == "USD" else 2),
+		):
+
+			def query(**args):
+				return ledger.get_customer_balances("MX", only_with_activity=1, **args)
+
+			one = query(sort_by="actual_due", sort_order="desc", page_length=2)
+			self.assertEqual(fetch.call_count, 4)
+			two = query(sort_by="actual_due", sort_order="desc", page_length=2, start=one["next_start"])
+			ascending = query(sort_by="actual_due", sort_order="asc")
+			label = query(sort_by="customer_name", sort_order="asc")
+			pesos = query(currency="MXN", sort_by="outstanding", sort_order="desc")
+			for bad in (dict(sort_by="customer"), dict(sort_order="sideways")):
+				with self.subTest(bad=bad), self.assertRaises(frappe.ValidationError):
+					query(**bad)
+		self.assertEqual(
+			[(r["customer"], r["currency"]) for r in one["rows"] + two["rows"]],
+			[("B", "USD"), ("A", "MXN"), ("B", "MXN"), ("C", "MXN")],
+		)
+		self.assertEqual([r["customer"] for r in ascending["rows"]], ["A", "B", "B", "C"])
+		self.assertEqual([r["customer"] for r in label["rows"]], ["B", "B", "C", "A"])
+		self.assertEqual([r["customer"] for r in pesos["rows"]], ["B", "A", "C"])
+		self.assertEqual([r["outstanding"] for r in pesos["rows"]], [15.004, 12.004, -2])
+		self.assertEqual(
+			one["totals"],
+			[
+				dict(
+					currency="MXN",
+					precision=2,
+					actual_due=None,
+					outstanding=25.01,
+					overdue=7,
+					unbilled=None,
+					advance=5,
+				),
+				dict(
+					currency="USD",
+					precision=3,
+					actual_due=143.625,
+					outstanding=101.125,
+					overdue=9,
+					unbilled=42.5,
+					advance=0,
+				),
+			],
+		)
+		self.assertEqual(two["totals"], one["totals"])
+		self.assertEqual(pesos["totals"], one["totals"][:1])
+		self.assertEqual((one["count"], pesos["count"], two["has_more"]), (4, 3, False))
+
 	def test_as_of_ledger_converts_foreign_invoice_once_and_splits_settled_terms(self):
 		si, pe = "Sales Invoice", "Payment Entry"
 		payments = {(pe, "PE"): D(name="PE", posting_date=FEB, payment_type="Receive")}
@@ -271,7 +399,8 @@ class TestStatementLedger(TestCase):
 		):
 			first = ledger.get_customer_balances("C", page_length=1)
 			second = ledger.get_customer_balances("C", start=first["next_start"], page_length=1)
-		self.assertEqual(first, dict(rows=[], has_more=True, next_start=1))
+		self.assertEqual((first["rows"], first["has_more"], first["next_start"]), ([], True, 1))
+		self.assertEqual((first["count"], first["totals"]), (1, second["totals"]))
 		self.assertEqual(second["rows"][0]["customer"], "B")
 
 	def test_direct_order_allocation_takes_effect_on_its_reconciliation_date(self):
@@ -293,6 +422,12 @@ class TestStatementLedger(TestCase):
 			return []
 
 		for error in (frappe.PermissionError, ledger.StatementSourceMismatch):
+
+			def lookup(_company, party, _cutoff):
+				if party == "A":
+					raise error()
+				return {}, {}, {}, lambda _currency: 2
+
 			with (
 				self.subTest(error=error),
 				patch.object(ledger, "require_context"),
@@ -302,13 +437,28 @@ class TestStatementLedger(TestCase):
 				patch.object(
 					ledger,
 					"_book",
-					side_effect=[error(), ({}, {}, {}, lambda c: 2), ({}, {}, {}, lambda c: 2)],
+					side_effect=lookup,
 				),
 			):
 				page = ledger.get_customer_balances("MX", page_length=2)
 				more = ledger.get_customer_balances("MX", start=page["next_start"], page_length=2)
 				self.assertTrue(page["rows"][0]["unavailable"])
 				self.assertIsNone(page["rows"][0]["outstanding"])
+				self.assertEqual(
+					page["totals"],
+					[
+						dict(
+							currency="MXN",
+							precision=2,
+							actual_due=None,
+							outstanding=None,
+							overdue=None,
+							unbilled=None,
+							advance=None,
+						)
+					],
+				)
+				self.assertEqual(page["totals"], more["totals"])
 				self.assertEqual(page["rows"][1]["outstanding"], 0)
 				self.assertEqual(more["rows"][0]["customer"], "C")
 				self.assertFalse(more["has_more"])
