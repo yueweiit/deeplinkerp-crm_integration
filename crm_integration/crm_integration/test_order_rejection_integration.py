@@ -141,7 +141,7 @@ class TestMESOrderRejectionIntegration(TestCase):
 			service.reject_from_mes({**self.payload, "reason": "Changed"})
 		self.assertEqual(frappe.db.count(service.DOCTYPE, {"sales_order": self.order.name}), 1)
 
-	def test_configured_mes_actor_uses_native_order_permissions(self):
+	def test_authenticated_user_can_reject_and_query_with_native_order_permissions(self):
 		from mes_integration import api as mes_api
 
 		user = frappe.get_doc({
@@ -156,23 +156,12 @@ class TestMESOrderRejectionIntegration(TestCase):
 			frappe.db.commit()
 
 		self.addCleanup(disable_qa_user)
-		exists = frappe.db.exists
-
-		def check_api_key(doctype, filters=None, *args, **kwargs):
-			# Simulate Frappe's authenticated key without storing credentials on the site.
-			if doctype == "User" and isinstance(filters, dict) and "api_key" in filters:
-				return user.name if filters == {"name": user.name, "enabled": 1, "api_key": "qa-key"} else None
-			return exists(doctype, filters, *args, **kwargs)
-
 		frappe.set_user(user.name)
 		try:
-			with (
-				patch.dict(frappe.conf, {"mes_api_user": user.name}),
-				patch.object(frappe, "get_request_header", side_effect={"Authorization": "token qa-key:qa-secret"}.get),
-				patch.object(frappe.db, "exists", side_effect=check_api_key),
-			):
+			with patch.dict(frappe.conf, {"mes_api_user": "other-mes-user@example.invalid"}):
 				result = mes_api.reject_sales_order(data=self.payload)
 				self.assertTrue(result["erpCancelled"])
+			with patch.dict(frappe.conf, {"mes_api_user": None}):
 				self.assertEqual(mes_api.get_sales_order_rejection_result(self.payload["requestId"])["status"], "Pending")
 		finally:
 			frappe.set_user("Administrator")

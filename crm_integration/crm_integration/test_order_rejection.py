@@ -137,11 +137,49 @@ class TestMESOrderRejection(UnitTestCase):
 		self.assertEqual([call.args for call in self.doc.check_permission.call_args_list],
 			[("read",), ("write",), ("cancel",)])
 
-	def test_result_query_checks_order_read_permission(self):
-		mocks = self.context(read_order={"side_effect": frappe.PermissionError})
-		with self.assertRaises(frappe.PermissionError):
-			service.get_rejection_result("MES-R-1")
-		mocks["read_order"].assert_called_once_with("SO-1")
+	def test_result_query_returns_existing_result_for_a_readable_order(self):
+		mocks = self.context()
+		self.assertEqual(service.get_rejection_result(self.record.name), service.public_result(self.record))
+		mocks["read_order"].assert_called_once_with(self.record.sales_order)
+
+	def test_result_query_hides_missing_and_unreadable_orders(self):
+		mocks = self.context()
+		message = frappe._("MES rejection result not found.")
+
+		def cannot_read_order(_name):
+			frappe.msgprint(f"Permission denied for {self.record.sales_order}")
+			frappe.flags.error_message = f"No read permission for {self.record.sales_order}"
+			raise frappe.PermissionError
+
+		def document_not_found(*_args):
+			frappe.throw(f"{self.record.name} not found", frappe.DoesNotExistError)
+
+		cases = (
+			("missing rejection", document_not_found, None),
+			("unreadable order", None, cannot_read_order),
+			("missing order", None, document_not_found),
+		)
+		for case, rejection_lookup, order_lookup in cases:
+			mocks["get_doc"].side_effect = rejection_lookup
+			mocks["read_order"].side_effect = order_lookup
+			mocks["read_order"].reset_mock()
+			with (
+				self.subTest(case=case),
+				patch.object(frappe.local, "message_log", []),
+				patch.dict(frappe.flags, {"mute_messages": False, "error_message": None, "disable_traceback": False}),
+			):
+				with self.assertRaises(frappe.DoesNotExistError) as error:
+					service.get_rejection_result(self.record.name)
+				self.assertEqual(error.exception.http_status_code, 404)
+				self.assertEqual(str(error.exception), message)
+				self.assertEqual([entry.message for entry in frappe.local.message_log], [message])
+				self.assertIsNone(frappe.flags.error_message)
+				self.assertFalse(frappe.flags.mute_messages)
+				self.assertTrue(frappe.flags.disable_traceback)
+				if order_lookup:
+					mocks["read_order"].assert_called_once_with(self.record.sales_order)
+				else:
+					mocks["read_order"].assert_not_called()
 
 	def test_result_query_requires_a_valid_request_id(self):
 		self.context()

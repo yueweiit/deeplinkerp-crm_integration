@@ -553,6 +553,7 @@ CRM Trace ID,ID de seguimiento CRM
 CRM Rejection Remark,Observación del rechazo CRM
 Notified,Notificado
 MES rejection schema is not ready. Migrate the CRM integration app first.,El esquema de rechazo MES no está disponible. Migre primero la aplicación de integración CRM.
+MES rejection result not found.,No se encontró el resultado del rechazo de MES.
 "Provide requestId, externalOrderId, orderNo and reason for MES rejection.","El rechazo MES requiere requestId, externalOrderId, orderNo y reason."
 {0} must be a non-empty trimmed string of at most {1} characters.,"{0} debe ser una cadena no vacía, sin espacios al inicio ni al final, de hasta {1} caracteres."
 The CRM order number does not match this ERP order.,El número de pedido CRM no coincide con este pedido ERP.

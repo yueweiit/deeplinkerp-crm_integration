@@ -1,7 +1,7 @@
 """MES-originated cancellation and a durable FINANCE_REJECTED outbox.
 
-The MES adapter authenticates the token. This service always checks document
-permissions too; the worker only sends an already-authorized, committed event.
+Frappe authenticates callers of the MES adapter. This service checks document
+permissions and the worker sends the authorized event after it is committed.
 """
 
 import hashlib
@@ -183,8 +183,25 @@ def public_result(record, replay=False):
 def get_rejection_result(request_id):
 	require_schema()
 	validate_request_id(request_id)
-	record = frappe.get_doc(DOCTYPE, request_id)
-	read_order(record.sales_order)
+	# Frappe's native permission diagnostics can include the linked order number.
+	previous_mute = frappe.flags.mute_messages
+	previous_error = frappe.flags.error_message
+	frappe.flags.mute_messages = True
+	try:
+		record = frappe.get_doc(DOCTYPE, request_id)
+		if record.sales_order:
+			read_order(record.sales_order)
+		else:
+			record = None
+	except (frappe.DoesNotExistError, frappe.PermissionError):
+		record = None
+	finally:
+		frappe.flags.mute_messages = previous_mute
+		frappe.flags.error_message = previous_error
+
+	if record is None:
+		frappe.flags.disable_traceback = True
+		frappe.throw(_("MES rejection result not found."), frappe.DoesNotExistError)
 	return public_result(record)
 
 

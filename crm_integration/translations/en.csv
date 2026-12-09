@@ -434,6 +434,7 @@ Notified,Notified
 Pending,Pending
 Failed,Failed
 MES rejection schema is not ready. Migrate the CRM integration app first.,MES rejection schema is not ready. Migrate the CRM integration app first.
+MES rejection result not found.,MES rejection result not found.
 "Provide requestId, externalOrderId, orderNo and reason for MES rejection.","Provide requestId, externalOrderId, orderNo and reason for MES rejection."
 {0} must be a non-empty trimmed string of at most {1} characters.,{0} must be a non-empty trimmed string of at most {1} characters.
 The CRM order number does not match this ERP order.,The CRM order number does not match this ERP order.

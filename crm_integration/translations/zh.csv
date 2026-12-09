@@ -221,6 +221,7 @@ CRM Trace ID,CRM 追踪编号
 CRM Rejection Remark,CRM 驳回说明
 Notified,已通知
 MES rejection schema is not ready. Migrate the CRM integration app first.,MES 驳回数据结构尚未就绪，请先迁移 CRM 集成应用。
+MES rejection result not found.,未找到 MES 驳回结果。
 "Provide requestId, externalOrderId, orderNo and reason for MES rejection.",MES 驳回必须提供 requestId、externalOrderId、orderNo 和 reason。
 {0} must be a non-empty trimmed string of at most {1} characters.,{0} 必须为非空字符串，不能包含首尾空格，且最多 {1} 个字符。
 The CRM order number does not match this ERP order.,CRM 订单号与该 ERP 订单不匹配。
