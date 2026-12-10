@@ -1,3 +1,4 @@
+/* global crm_integration, erpnext */
 function load_crm_integration_enabled(frm) {
 	if (!frm || !frm.doc || !frm.doc.company) {
 		return Promise.resolve(false);
@@ -9,8 +10,13 @@ function load_crm_integration_enabled(frm) {
 
 frappe.ui.form.on("Delivery Note", {
 	refresh: function(frm) {
+		const statements = crm_integration.customer_statements;
+		statements.addBalanceButton(frm);
+		statements.addShipmentButton(frm);
+		const name = frm.doc.name;
+		const company = frm.doc.company;
 		load_crm_integration_enabled(frm).then(function(enabled) {
-			if (enabled) {
+			if (enabled && frm.doc.name === name && frm.doc.company === company) {
 				restrict_sales_order_item_selection(frm);
 			}
 		});
@@ -53,7 +59,7 @@ function restrict_sales_order_item_selection(frm) {
 					},
 					get_query_filters: {
 						docstatus: 1,
-							custom_process_status: ["in", ["Deliverable", "Partially Delivered"]],
+							custom_process_status: ["in", ["Pending Final Payment", "Deliverable", "Partially Delivered"]],
 						status: ["not in", ["Closed", "On Hold"]],
 						per_delivered: ["<", 99.99],
 						company: frm.doc.company,

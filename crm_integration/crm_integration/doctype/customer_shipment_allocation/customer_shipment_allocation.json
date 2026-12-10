@@ -1,0 +1,29 @@
+{
+ "doctype": "DocType",
+ "name": "Customer Shipment Allocation",
+ "module": "Crm Integration",
+ "engine": "InnoDB",
+ "field_order": [
+  "payment_entry",
+  "amount"
+ ],
+ "fields": [
+  {
+   "fieldname": "payment_entry",
+   "fieldtype": "Data",
+   "label": "Payment Entry",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Applied Amount",
+   "reqd": 1,
+   "in_list_view": 1,
+   "options": "parent.currency"
+  }
+ ],
+ "permissions": [],
+ "istable": 1
+}

@@ -3,25 +3,34 @@ import time
 
 import frappe
 import requests
-from requests.exceptions import RequestException
 from frappe import _
 from frappe.utils import cint, flt, now
 from frappe.utils.background_jobs import is_job_enqueued
 from frappe.utils.data import get_datetime
+from requests.exceptions import RequestException
 
 from crm_integration.crm_integration.integration_log import TRANSACTION_ERRORS, create_crm_log, update_crm_log
-from crm_integration.crm_integration.status_push_failure import status_failure_evidence, status_request_evidence
 from crm_integration.crm_integration.production_routing import (
-	DIRECT, MES, assert_order_route_schema, is_direct_fulfillment_order,
-	record_completed_route, validate_production_route,
+	DIRECT,
+	MES,
+	assert_order_route_schema,
+	is_direct_fulfillment_order,
+	record_completed_route,
+	validate_production_route,
 )
-from crm_integration.crm_integration.sales_order_identity import crm_sales_order_creation_lock, get_sales_order_names_by_crm_order_no
+from crm_integration.crm_integration.sales_order_identity import (
+	crm_sales_order_creation_lock,
+	get_sales_order_names_by_crm_order_no,
+)
 from crm_integration.crm_integration.settings import (
 	is_crm_integration_enabled,
 	is_crm_shipment_status_push_enabled,
 	throw_crm_integration_disabled,
 )
-
+from crm_integration.crm_integration.status_push_failure import (
+	status_failure_evidence,
+	status_request_evidence,
+)
 
 PENDING_CONFIRMATION = "Pending Confirmation"
 REJECTED = "Rejected"
@@ -185,12 +194,28 @@ def set_process_status(sales_order, process_status, status=None):
 
 
 def update_related_delivery_note_readiness_status(sales_order_name):
+	# The current financial transaction may hold a DN and one or more SO locks. Refreshing
+	# siblings here could deadlock an independent warehouse submit. Queue after durable commit.
+	if frappe.db.has_column("Delivery Note", "custom_delivery_readiness_status"):
+		frappe.enqueue(refresh_related_delivery_note_readiness_status, enqueue_after_commit=True,
+			queue="short", sales_order_name=sales_order_name)
+
+
+def refresh_related_delivery_note_readiness_status(sales_order_name):
+	from crm_integration.crm_integration.shipment_statement import (
+		lock_related_draft_orders,
+		refresh_order_draft_readiness,
+	)
+	lock_related_draft_orders(sales_order_name)
 	try:
 		from mes_integration.mes_integration.delivery_note import (
 			update_delivery_readiness_status_for_sales_orders,
 		)
 
 		update_delivery_readiness_status_for_sales_orders([sales_order_name])
+		refresh_order_draft_readiness(sales_order_name)
+	except (frappe.QueryDeadlockError, frappe.QueryTimeoutError):
+		raise
 	except ModuleNotFoundError as exc:
 		if is_missing_mes_integration_error(exc):
 			return
@@ -1027,7 +1052,12 @@ def confirm_trade_finance_approval(sales_order):
 @frappe.whitelist(methods=["POST"])
 def confirm_deposit_and_push_to_mes(sales_order_name):
 	"""Validate the action and queue external synchronization after commit."""
-	from crm_integration.crm_integration.finance_release import AUDIT_EVENT, has_release_permission, read_order, review_order
+	from crm_integration.crm_integration.finance_release import (
+		AUDIT_EVENT,
+		has_release_permission,
+		read_order,
+		review_order,
+	)
 
 	# Recheck under the row lock so simultaneous confirmations share the existing job.
 	sales_order = read_order(sales_order_name, for_update=True)
@@ -1326,48 +1356,52 @@ def retry_trade_finance_approval(sales_order_name):
 
 
 @frappe.whitelist(methods=["POST"])
-def reconcile_final_payment(sales_order_name):
-	"""Release Sales Order for delivery after user confirmation."""
+def reconcile_final_payment(sales_order_name, delivery_note=None, mode=None, expected_version=None):
+	"""Existing Desk clients must select (or have exactly one) saved shipment."""
+	from crm_integration.crm_integration.finance_release import assert_production_released
+	from crm_integration.crm_integration.shipment_statement import (
+		get_shipment_drafts,
+		get_shipment_review,
+		release_shipment,
+	)
+
 	sales_order = frappe.get_doc("Sales Order", sales_order_name)
 	if not is_crm_integration_enabled(sales_order.get("company")):
 		throw_crm_integration_disabled(sales_order.get("company"))
 	sales_order.check_permission("write")
 	assert_sales_order_not_closed(sales_order)
-
-	if sales_order.docstatus != 1:
-		frappe.throw(_("销售订单必须提交后才能核销尾款。"))
-
-	from crm_integration.crm_integration.finance_release import assert_production_released
 	assert_production_released(sales_order.name, sales_order.get("company"))
+	if not delivery_note:
+		drafts = get_shipment_drafts(sales_order_name)
+		if len(drafts) != 1:
+			frappe.throw(_("请保存本次发货草稿后选择需核款的出库单。"))
+		delivery_note = drafts[0]["delivery_note"]
+	if not expected_version:
+		expected_version = get_shipment_review(delivery_note, sales_order_name)["version"]
+	result = release_shipment(delivery_note, sales_order_name, mode, expected_version)
+	return dict(**result, status="success", message=_("本批出库已完成财务放行。"),
+		process_status=frappe.db.get_value("Sales Order", sales_order_name, "custom_process_status"),
+		advance_paid=sales_order.get("advance_paid"), grand_total=sales_order.get("grand_total"), timestamp=now())
 
-	grand_total = flt(sales_order.get("grand_total"), sales_order.precision("grand_total"))
-	advance_paid = flt(sales_order.get("advance_paid"), sales_order.precision("advance_paid"))
+
+def record_shipment_release_milestone(sales_order):
+	"""Called under the SO row lock. Later shipments and retries never replay the first E5/MES event."""
+	if sales_order.get("custom_process_status") not in (PENDING_PRODUCTION, PENDING_FINAL_PAYMENT):
+		return
 	skip_e5 = skip_trade_pending_shipment(sales_order, CRM_STATUS_PENDING_SHIPMENT)
-
 	set_process_status(sales_order, DELIVERABLE)
-	frappe.logger().info(f"Sales Order {sales_order_name} final payment reconciled")
 	if not skip_e5:
 		enqueue_sales_order_status_to_crm(
 			sales_order_name=sales_order.name,
 			external_status=CRM_STATUS_PENDING_SHIPMENT,
 			triggered_status=DELIVERABLE,
 			trigger_event="final_payment_reconciled",
-			remark=_("尾款已核销，销售订单已放行发货。"),
+			remark=_("本批出库已完成财务放行。"),
 		)
 	enqueue_mes_sales_order_status_callback(
-		sales_order.name,
-		triggered_status=DELIVERABLE,
-		trigger_event="final_payment_reconciled",
+		sales_order.name, triggered_status=DELIVERABLE, trigger_event="final_payment_reconciled",
 	)
 
-	return {
-		"status": "success",
-		"message": _("尾款已核销，销售订单已放行发货。"),
-		"process_status": DELIVERABLE,
-		"advance_paid": advance_paid,
-		"grand_total": grand_total,
-		"timestamp": now(),
-	}
 
 
 def enqueue_mes_sales_order_status_callback(

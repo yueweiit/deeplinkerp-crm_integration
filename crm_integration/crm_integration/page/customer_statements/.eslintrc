@@ -1,0 +1,58 @@
+{
+	"overrides": [
+		{
+			"files": ["customer_statements.js"],
+			"globals": {
+				"ShipmentPanel": "readonly",
+				"StatementDrawer": "readonly",
+				"balanceTable": "readonly",
+				"btn": "readonly",
+				"clientPreview": "readonly",
+				"esc": "readonly",
+				"ledgerTable": "readonly",
+				"ledgerTabs": "readonly",
+				"link": "readonly",
+				"metricStrip": "readonly",
+				"nextTableSort": "readonly",
+				"sortFocus": "readonly",
+				"showPendingCardSort": "readonly",
+				"sortLedger": "readonly",
+				"right": "readonly",
+				"statementTable": "readonly",
+				"tabButton": "readonly"
+			}
+		},
+		{
+			"files": ["statement_drawer.js"],
+			"globals": {
+				"api": "readonly",
+				"btn": "readonly",
+				"call": "readonly",
+				"clientPreview": "readonly",
+				"dateText": "readonly",
+				"deskLink": "readonly",
+				"esc": "readonly",
+				"ledgerTable": "readonly",
+				"ledgerTabs": "readonly",
+				"link": "readonly",
+				"metricStrip": "readonly",
+				"right": "readonly",
+				"statementModule": "readonly",
+				"sortLedger": "readonly",
+				"statusBadge": "readonly",
+				"tabButton": "readonly"
+			}
+		},
+		{
+			"files": ["shipment_review.js"],
+			"globals": {
+				"btn": "readonly",
+				"call": "readonly",
+				"esc": "readonly",
+				"link": "readonly",
+				"money": "readonly",
+				"pageActive": "readonly"
+			}
+		}
+	]
+}

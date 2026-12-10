@@ -26,10 +26,14 @@ app_license = "mit"
 
 # include js, css files in header of desk.html
 app_include_css = ["/assets/crm_integration/css/finance_release.css?v=0.0.2"]
-app_include_js = ["/assets/crm_integration/js/finance_release.js?v=0.0.5"]
+app_include_js = [
+	"/assets/crm_integration/js/finance_release.js?v=0.0.5",
+	"/assets/crm_integration/js/customer_statement_entry.js",
+]
 
 # include js in doctype views
 doctype_js = {
+	"Customer": "public/js/customer.js",
 	"Sales Order": "public/js/sales_order.js",
 	"Payment Entry": "public/js/payment_entry.js",
 	"Sales Invoice": "public/js/sales_invoice.js",
@@ -156,6 +160,7 @@ after_migrate = "crm_integration.setup.after_migrate"
 # Hook on document methods and events
 
 doc_events = {
+	"Workspace Sidebar": {"before_save": "crm_integration.setup.ensure_statement_sidebar_link"},
 	"Company": {"validate": "crm_integration.crm_integration.production_routing.validate_company_direct_products"},
 	"Work Order": {"validate": "crm_integration.crm_integration.finance_release.validate_production_sources"},
 	"Production Plan": {"validate": "crm_integration.crm_integration.finance_release.validate_production_sources"},
@@ -177,6 +182,7 @@ doc_events = {
 		"on_cancel": "crm_integration.crm_integration.sales_order.set_cancelled_process_status_on_cancel",
 	},
 	"Delivery Note": {
+		"on_update": "crm_integration.crm_integration.shipment_statement.refresh_draft_readiness",
 		"before_insert": "crm_integration.crm_integration.delivery_note.set_pending_final_payment_before_insert",
 		"validate": "crm_integration.crm_integration.delivery_note.validate_sales_order_process_status",
 		"before_submit": "crm_integration.crm_integration.delivery_note.validate_sales_order_deliverable_before_submit",
@@ -220,9 +226,9 @@ scheduler_events = {
 # ------------------------------
 #
 # Specify custom mixins to extend the standard doctype controller.
-# extend_doctype_class = {
-# 	"Task": "crm_integration.custom.task.CustomTaskMixin"
-# }
+extend_doctype_class = {
+	"Delivery Note": ["crm_integration.crm_integration.shipment_statement.ShipmentLockMixin"],
+}
 
 # Overriding Methods
 # ------------------------------
@@ -301,3 +307,11 @@ override_whitelisted_methods = {
 # ------------
 # List of apps whose translatable strings should be excluded from this app's translations.
 # ignore_translatable_strings_from = []
+
+
+permission_query_conditions = {
+	"Customer Account Statement": "crm_integration.crm_integration.statement_access.list_conditions",
+}
+has_permission = {
+	"Customer Account Statement": "crm_integration.crm_integration.statement_access.document_permission",
+}

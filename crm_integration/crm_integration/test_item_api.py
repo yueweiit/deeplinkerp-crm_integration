@@ -230,4 +230,4 @@ class TestCRMItemAPI(UnitTestCase):
 		self.assertEqual(self.update_log.call_args.kwargs["status"], "Failed")
 
 	def test_only_post_is_registered(self):
-		self.assertEqual(frappe.allowed_http_methods_for_whitelisted_func[api.create_item_from_crm], ["POST"])
+		self.assertCountEqual(frappe.allowed_http_methods_for_whitelisted_func[api.create_item_from_crm], ["POST"])
