@@ -94,12 +94,12 @@ class TestMESOrderRejectionIntegration(TestCase):
 			frappe.db.rollback()
 			frappe.destroy()
 
-	def response(self, success=True):
+	def response(self, payload=None):
 		response = Response()
 		response.status_code = 200
 		response.url = "https://crm.invalid/status"
 		response.headers["Content-Type"] = "application/json"
-		response._content = json.dumps({"success": success}).encode()
+		response._content = json.dumps({"success": True} if payload is None else payload).encode()
 		return response
 
 	def tearDown(self):
@@ -175,12 +175,16 @@ class TestMESOrderRejectionIntegration(TestCase):
 		self.assertEqual(blocked["reasonCode"], "MES_REJECTION_NOTIFICATION_PENDING")
 		self.assertTrue(blocked["retryable"])
 		self.assertFalse(blocked["sideEffects"])
-		with patch.object(sales_order.requests, "post", side_effect=[self.response(False), self.response(True)]) as post:
+		failed_response = self.response({"code": 100200, "data": {"success": False, "code": "ORDER_LOCKED"}})
+		success_response = self.response({"code": 100200, "data": {"success": True, "code": "0"}})
+		with patch.object(sales_order.requests, "post", side_effect=[failed_response, success_response]) as post:
 			service.notify_crm(self.payload["requestId"])
 			failed = service.get_rejection_result(self.payload["requestId"])
 			self.assertEqual(failed["status"], "Failed")
 			self.assertFalse(failed["crmNotified"])
 			self.assertEqual(frappe.db.get_value("Sales Order", self.order.name, "docstatus"), 2)
+			still_blocked = order_revision.resubmit_order(r4)
+			self.assertEqual(still_blocked["reasonCode"], "MES_REJECTION_NOTIFICATION_PENDING")
 			frappe.db.set_value(service.DOCTYPE, self.payload["requestId"], "retry_after", add_to_date(now_datetime(), minutes=-1))
 			frappe.db.commit()
 			service.notify_crm(self.payload["requestId"])

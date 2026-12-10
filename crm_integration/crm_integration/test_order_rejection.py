@@ -343,6 +343,11 @@ class TestMESOrderRejection(UnitTestCase):
 			{"success": False, "data": {"success": True}},
 			{"code": 200, "data": {"success": True, "code": "ORDER_LOCKED"}},
 			{"code": 409, "data": {"success": True, "code": 0}},
+			{"code": 100200, "success": True},
+			{"code": 100200, "data": {"code": "0"}},
+			{"code": 100200, "data": {"success": False, "code": "0"}},
+			{"code": 100200, "data": {"success": True, "code": "ORDER_LOCKED"}},
+			{"code": 100200, "data": {"success": True, "code": 100200}},
 		):
 			with self.subTest(payload=payload):
 				self.assertFalse(crm_status_acknowledged(payload))
@@ -350,6 +355,8 @@ class TestMESOrderRejection(UnitTestCase):
 			{"success": True}, {"success": True, "code": 200},
 			{"code": 200, "data": {"success": True, "code": 0}},
 			{"success": True, "data": {"success": True, "code": "200"}},
+			{"code": 100200, "data": {"success": True, "code": "0"}},
+			{"code": "100200", "data": {"success": True, "code": 0}},
 		):
 			with self.subTest(payload=payload):
 				self.assertTrue(crm_status_acknowledged(payload))

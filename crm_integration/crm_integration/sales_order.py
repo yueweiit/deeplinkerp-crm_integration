@@ -358,7 +358,11 @@ def crm_status_acknowledged(payload):
 		return False
 	if payload.get("success", True) is not True:
 		return False
-	if "code" in payload and str(payload["code"]) not in {"0", "200"}:
+
+	outer_success_codes = {"0", "200"}
+	if "data" in payload:
+		outer_success_codes.add("100200")
+	if "code" in payload and str(payload["code"]) not in outer_success_codes:
 		return False
 	if "data" not in payload:
 		return payload.get("success") is True
